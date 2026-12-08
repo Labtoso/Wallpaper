@@ -70,6 +70,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
         width: `${w}px`, height: `${h}px`, left: `${card.x - w / 2}px`, top: `${card.y - h / 2}px`,
         zIndex: String(Math.round(card.depth * 100)),
       });
+      seed(card);
     });
   }
 
@@ -87,7 +88,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   const decoded = () => Promise.all(cards.map(c => c.img.decode().catch(() => {})));
 
   async function play() {
-    busy = true; ready = false;
+    busy = true; ready = false; live = false;
     hero.classList.remove('ready');
     if (reduced.matches) {
       cards.forEach(c => { c.el.style.transform = placed(c); c.el.style.opacity = '1'; });
@@ -131,12 +132,13 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       deals.push(a.finished.then(() => { c.el.style.transform = placed(c); a.cancel(); }));
     }
     await Promise.all(deals);
-    ready = true; busy = false;
+    ready = true; busy = false; live = true;
     hero.classList.add('ready');
   }
 
   async function gather() {
-    busy = true; ready = false;
+    busy = true; ready = false; live = false;
+    await new Promise(r => setTimeout(r, reduced.matches ? 0 : 260));
     hero.classList.remove('ready');
     if (reduced.matches) return;
     const n = cards.length;
@@ -149,27 +151,97 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
 
   const label = k => `${k} ${k === 1 ? 'Motiv' : 'Motive'}`;
 
-  // pointer parallax + scroll drift
-  let mx = 0, my = 0, tx = 0, ty = 0, raf = 0;
-  const frame = () => {
-    mx += (tx - mx) * 0.07; my += (ty - my) * 0.07;
+  // ---- live motion: one rAF loop, springs on transform only -------------
+  // Each card floats on its own slow Lissajous path, leans towards the
+  // pointer, gets nudged away when the pointer comes close and now and then
+  // trades places with another card. Everything is spring-damped.
+  let amp = 0, live = false, visible = true, raf = 0, last = 0, nextSwap = 0;
+  const ptr = { x: -9999, y: -9999, nx: 0, ny: 0, sx: 0, sy: 0, inside: false };
+  let hovered = null;
+
+  function seed(card) {
+    Object.assign(card, {
+      hx: card.x, hy: card.y, hr: card.rot,            // home (can change on swap)
+      px: 0, py: 0, vx: 0, vy: 0, pr: 0, vr: 0,        // spring state relative to layout
+      tx3: 0, ty3: 0,                                  // tilt
+      f1: rand(0.05, 0.11), f2: rand(0.04, 0.09), f3: rand(0.03, 0.07),
+      p1: rand(0, 6.28), p2: rand(0, 6.28), p3: rand(0, 6.28),
+    });
+  }
+
+  function step(now) {
+    raf = 0;
+    const dt = Math.min(2.5, last ? (now - last) / 16.667 : 1);
+    last = now;
+    const t = now / 1000;
+    amp += ((live ? 1 : 0) - amp) * (live ? 0.02 : 0.12) * dt;
+    ptr.sx += (ptr.nx - ptr.sx) * 0.06 * dt;
+    ptr.sy += (ptr.ny - ptr.sy) * 0.06 * dt;
     const scroll = Math.min(window.scrollY, size.h * 1.2);
-    for (const c of cards) {
-      const lift = scroll * (c.depth - 0.3) * 0.55;
-      c.inner.style.transform = `translate3d(${mx * c.depth * -26}px, ${my * c.depth * -18 - lift}px, 0)`;
+    const rect = deck.getBoundingClientRect();
+    const R = Math.max(160, Math.min(size.w, size.h) * 0.32);
+
+    if (live && now > nextSwap && cards.length > 3 && !reduced.matches) {
+      nextSwap = now + rand(2600, 4200);
+      const pool = cards.filter(c => c !== hovered);
+      const a = pool[Math.floor(Math.random() * pool.length)];
+      // swap with a neighbour so the move stays short and readable
+      const b = pool.filter(c => c !== a).sort((m, n) => Math.hypot(m.hx - a.hx, m.hy - a.hy) - Math.hypot(n.hx - a.hx, n.hy - a.hy))[Math.floor(Math.random() * 2)];
+      if (a && b) {
+        [a.hx, b.hx] = [b.hx, a.hx]; [a.hy, b.hy] = [b.hy, a.hy]; [a.hr, b.hr] = [b.hr, a.hr];
+        const z = Math.max(+a.el.style.zIndex, +b.el.style.zIndex) + 1;
+        a.el.style.zIndex = String(z);
+      }
     }
-    raf = Math.abs(tx - mx) > 0.001 || Math.abs(ty - my) > 0.001 ? requestAnimationFrame(frame) : 0;
-  };
-  const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
-  hero.addEventListener('pointermove', e => {
-    if (e.pointerType !== 'mouse') return;
-    const r = hero.getBoundingClientRect();
-    tx = (e.clientX - r.left) / r.width * 2 - 1;
-    ty = (e.clientY - r.top) / r.height * 2 - 1;
+
+    for (const c of cards) {
+      // target offset from the card's layout spot
+      let gx = (c.hx - c.x) * amp + Math.sin(t * c.f1 * 6.28 + c.p1) * 9 * c.depth * amp;
+      let gy = (c.hy - c.y) * amp + Math.cos(t * c.f2 * 6.28 + c.p2) * 7 * c.depth * amp;
+      let gr = (c.hr - c.rot) * amp + Math.sin(t * c.f3 * 6.28 + c.p3) * 1.2 * amp;
+      // pointer field
+      let tiltX = 0, tiltY = 0;
+      if (ptr.inside && live) {
+        const cx = rect.left + c.x + c.px, cy = rect.top + c.y + c.py;
+        const dx = cx - ptr.x, dy = cy - ptr.y, d = Math.hypot(dx, dy) || 1;
+        if (d < R && c !== hovered) {
+          const f = (1 - d / R) ** 2 * 46 * c.depth;
+          gx += (dx / d) * f; gy += (dy / d) * f;
+        }
+        const near = Math.max(0, 1 - d / (R * 1.6));
+        tiltY = Math.max(-1, Math.min(1, -dx / R)) * 10 * near;
+        tiltX = Math.max(-1, Math.min(1, dy / R)) * 8 * near;
+      }
+      gx += ptr.sx * c.depth * -22;
+      gy += ptr.sy * c.depth * -16 - scroll * (c.depth - 0.3) * 0.55;
+      // springs
+      c.vx = (c.vx + (gx - c.px) * 0.045 * dt) * Math.pow(0.84, dt);
+      c.vy = (c.vy + (gy - c.py) * 0.045 * dt) * Math.pow(0.84, dt);
+      c.vr = (c.vr + (gr - c.pr) * 0.05 * dt) * Math.pow(0.84, dt);
+      c.px += c.vx * dt; c.py += c.vy * dt; c.pr += c.vr * dt;
+      c.tx3 += (tiltX - c.tx3) * 0.1 * dt; c.ty3 += (tiltY - c.ty3) * 0.1 * dt;
+      c.inner.style.transform =
+        `translate3d(${c.px.toFixed(2)}px, ${c.py.toFixed(2)}px, 0) rotate(${c.pr.toFixed(3)}deg) ` +
+        `perspective(900px) rotateX(${c.tx3.toFixed(2)}deg) rotateY(${c.ty3.toFixed(2)}deg)`;
+    }
+    if (visible && !document.hidden) raf = requestAnimationFrame(step);
+  }
+  const kick = () => { if (!raf && visible && !document.hidden) { last = 0; raf = requestAnimationFrame(step); } };
+
+  if (!reduced.matches) {
+    new IntersectionObserver(([e]) => { visible = e.isIntersecting; kick(); }).observe(hero);
+    document.addEventListener('visibilitychange', kick);
+    hero.addEventListener('pointermove', e => {
+      if (e.pointerType !== 'mouse') return;
+      const r = hero.getBoundingClientRect();
+      ptr.x = e.clientX; ptr.y = e.clientY; ptr.inside = true;
+      ptr.nx = (e.clientX - r.left) / r.width * 2 - 1;
+      ptr.ny = (e.clientY - r.top) / r.height * 2 - 1;
+    }, { passive: true });
+    hero.addEventListener('pointerleave', () => { ptr.inside = false; ptr.nx = 0; ptr.ny = 0; hovered = null; });
+    deck.addEventListener('pointerover', e => { hovered = cards.find(c => c.el === e.target.closest('.card')) || null; });
     kick();
-  }, { passive: true });
-  hero.addEventListener('pointerleave', () => { tx = 0; ty = 0; kick(); });
-  window.addEventListener('scroll', () => { if (window.scrollY < size.h * 1.3) { raf = raf || requestAnimationFrame(frame); } }, { passive: true });
+  }
 
   let resizeTimer;
   new ResizeObserver(() => {

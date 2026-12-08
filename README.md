@@ -59,7 +59,7 @@ Ohne Angabe wird der Titel aus dem Dateinamen gebildet (Wörter wie „wallpaper
 
 ## Funktionen
 
-- Startseite: Alle Motive landen auf einem Stapel und werden zu einer Collage ausgeteilt, die der Maus folgt und beim Scrollen auseinanderdriftet. Darunter werden die Packs gewählt, der Stapel mischt sich dann neu. „Neu mischen“ teilt noch einmal aus.
+- Startseite: Alle Motive landen auf einem Stapel und werden zu einer Collage ausgeteilt, die der Maus folgt und beim Scrollen auseinanderdriftet. Darunter werden die Packs gewählt, der Stapel mischt sich dann neu. „Neu mischen“ teilt noch einmal aus. Danach bewegt sich die Collage ständig weiter: Karten schweben, weichen der Maus aus, neigen sich zu ihr und tauschen ab und zu die Plätze.
 - Filter nach Format (Desktop, Handy), Farbe und Sortierung (Pack, A–Z, Pixel, Farbe). Filter und Suche stehen in der URL und lassen sich teilen.
 - Suche über Titel, Pack, Farbe, Auflösung, Urheber und Tags. Taste `/` springt in die Suche.
 - Bildansicht mit Vorschau in hoher Auflösung, Pfeiltasten oder Wischen zum Blättern, `Esc` schließt.
