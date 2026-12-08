@@ -65,6 +65,7 @@ Ohne Angabe wird der Titel aus dem Dateinamen gebildet (Wörter wie „wallpaper
 - Bildansicht mit Vorschau in hoher Auflösung, Pfeiltasten oder Wischen zum Blättern, `Esc` schließt.
 - Download mit Optionen: Datei-Variante, Format (Original, Smartphone, Desktop, 4:3), Auflösung (je Format drei Stufen), Füllen oder Einpassen, Ausschnitt frei verschiebbar (ziehen, antippen) und vergrößerbar (Regler, Mausrad, zwei Finger), Dateityp (Original, JPG, PNG, WebP). Taste `D` lädt herunter.
 - Ganze Packs als ZIP in Originalqualität oder im Browser in gewünschter Größe und Format erzeugt.
+- Alle Animationen laufen mit GSAP (Flip, SplitText, Draggable, Inertia, ScrollTrigger): Karten lassen sich mit der Maus werfen, die Collage kippt beim Scrollen nach hinten weg, Filterwechsel ordnen die Bilder fließend um, Bildansicht öffnet direkt aus dem Vorschaubild.
 - Dunkler und heller Modus, folgt standardmäßig der Systemeinstellung.
 - Impressum-Link im Footer, in der Bildansicht und im Pack-Dialog.
 
@@ -88,6 +89,8 @@ npm run build   # erzeugt dist/
 | `scripts/build.mjs` | Vorschaubilder (sharp), Farben, ZIP-Packs, `manifest.json` → `dist/` |
 | `scripts/dev.mjs` | Lokale Vorschau mit automatischem Neubau |
 | `uploader/` | Windows-Upload-Programm |
+
+Animation: [GSAP](https://gsap.com) (kostenlose Standardlizenz), lokal ausgeliefert aus `node_modules`.
 
 Schriften: Shantell Sans (handgeschriebene Druckschrift) und IBM Plex Mono, beide unter SIL Open Font License (Lizenztexte in `src/fonts/`).
 

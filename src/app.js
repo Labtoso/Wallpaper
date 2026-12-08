@@ -29,7 +29,13 @@ const FAMILIES = {
 };
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const canTransition = () => 'startViewTransition' in document && !reduced.matches;
+const { gsap, Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger } = window;
+gsap.registerPlugin(Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger);
+gsap.defaults({ ease: 'expo.out', duration: 0.8 });
+if (reduced.matches) gsap.globalTimeline.timeScale(30);
+const THEME_BG = { dark: '#0f0f0d', light: '#f1eee7' };
+const themeBg = () => THEME_BG[document.documentElement.dataset.theme] || THEME_BG.dark;
+const transparent = hex => hex + '00';
 const norm = s => String(s).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFKD').replace(/[̀-ͯ]/g, '');
 const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
 const dims = (w, h) => `${w}×${h}`;
@@ -128,19 +134,32 @@ function renderTabs() {
   tabs.replaceChildren(squiggle, ...rows.map(p => h('button', {
     type: 'button', class: 'tab', 'data-pack': p.slug, 'aria-pressed': String(state.pack === p.slug),
     onclick: () => setPack(p.slug),
-  }, p.name, h('sup', {}, String(p.count)))));
-  requestAnimationFrame(() => moveSquiggle(false));
+  }, h('span', { class: 'tab-n' }, p.name), h('sup', {}, String(p.count)))));
+  document.fonts.ready.then(() => {
+    moveSquiggle(false);
+    const split = SplitText.create('#tabs .tab-n', { type: 'chars', mask: 'chars' });
+    document.querySelectorAll('#tabs .tab').forEach(tab => {
+      const chars = split.chars.filter(c => tab.contains(c));
+      tab.addEventListener('pointerenter', () => gsap.fromTo(chars, { y: 0 }, {
+        keyframes: { y: [0, -9, 0], ease: 'sine.inOut' }, duration: 0.55, stagger: 0.03, overwrite: 'auto',
+      }));
+    });
+    gsap.timeline({ delay: 0.25 })
+      .from(split.chars, { yPercent: 115, rotation: 12, duration: 0.9, stagger: 0.018 })
+      .from('#tabs sup, .hero-side', { autoAlpha: 0, y: 8, duration: 0.6, stagger: 0.05 }, '-=0.5')
+      .fromTo('#squiggle path', { strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: 0.9, ease: 'power2.out' }, '-=0.6');
+  });
 }
 
 function moveSquiggle(draw = true) {
   const active = $(`#tabs .tab[aria-pressed="true"]`);
   const sq = $('#squiggle');
   if (!active) return;
-  const name = active.firstChild;
+  const name = active.querySelector('.tab-n') || active.firstChild;
   const range = document.createRange();
   range.selectNodeContents(name);
   const w = range.getBoundingClientRect().width || active.offsetWidth;
-  sq.style.width = `${w}px`;
+  const x = active.offsetLeft;
   sq.setAttribute('viewBox', `0 0 ${Math.max(10, w)} 12`);
   const waves = Math.max(2, Math.round(w / 38));
   let d = 'M2 7';
@@ -149,8 +168,11 @@ function moveSquiggle(draw = true) {
     d += ` Q ${xm - (x1 - x0) / 4} ${k % 2 ? 11 : 2}, ${xm} 7 T ${x1} 7`;
   }
   sq.querySelector('path').setAttribute('d', d);
-  sq.style.transform = `translateX(${active.offsetLeft}px)`;
-  if (draw && !reduced.matches) { sq.classList.remove('draw'); void sq.getBoundingClientRect(); sq.classList.add('draw'); }
+  if (draw) {
+    gsap.to(sq, { x, width: w, duration: 0.7 });
+    gsap.fromTo(sq.querySelector('path'), { strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: 0.8, ease: 'power2.out', delay: 0.15 });
+    gsap.fromTo(active, { scale: 0.93 }, { scale: 1, duration: 0.9, ease: 'elastic.out(1, 0.4)' });
+  } else gsap.set(sq, { x, width: w });
   active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
 }
 addEventListener('resize', () => moveSquiggle(false));
@@ -198,26 +220,48 @@ function syncControls() {
   const zipBtn = $('#pack-zip');
   zipBtn.hidden = !pack;
   if (pack) zipBtn.textContent = `Pack laden · ${bytes(pack.zipBytes)}`;
-  $('#count').innerHTML = list.length === data.motifs.length ? `${list.length} Motive` : `${list.length} <b>von ${data.motifs.length}</b>`;
+  const countEl = $('#count');
+  const total = data.motifs.length;
+  const from = { v: countEl._v ?? list.length };
+  countEl._v = list.length;
+  gsap.to(from, {
+    v: list.length, duration: 0.6, ease: 'power2.out', snap: { v: 1 },
+    onUpdate: () => { countEl.innerHTML = list.length === total ? `${from.v} Motive` : `${from.v} <b>von ${total}</b>`; },
+  });
 }
 
 // ---------------------------------------------------------------- contact sheet
+// Frames rise in batches when they scroll into view; the picture then
+// develops from a dark grey print to full colour once it has loaded.
+let batch = [], batchQueued = false;
 const io = new IntersectionObserver(entries => {
-  let k = 0;
-  for (const e of entries) {
-    if (!e.isIntersecting) continue;
-    e.target.style.setProperty('--d', String(Math.min(k++, 10) * 55));
-    e.target.classList.add('in');
-    io.unobserve(e.target);
-  }
+  for (const e of entries) if (e.isIntersecting) { batch.push(e.target); io.unobserve(e.target); }
+  if (batch.length && !batchQueued) { batchQueued = true; requestAnimationFrame(flushBatch); }
 }, { rootMargin: '0px 0px -6% 0px' });
+function flushBatch() {
+  batchQueued = false;
+  const items = batch; batch = [];
+  items.forEach(el => { el._shown = true; });
+  gsap.fromTo(items, { autoAlpha: 0, y: 46, rotation: () => gsap.utils.random(-2.5, 2.5) },
+    { autoAlpha: 1, y: 0, rotation: 0, duration: 1.1, stagger: 0.07, overwrite: 'auto' });
+  items.forEach((el, i) => develop(el, i * 0.07));
+}
+function develop(el, delay = 0) {
+  const img = el.querySelector('img');
+  if (!el._shown || !img._loaded || img._developed) return;
+  img._developed = true;
+  gsap.fromTo(img, { autoAlpha: 0, scale: 1.14, filter: 'grayscale(1) brightness(0.3) contrast(1.4)' },
+    { autoAlpha: 1, scale: 1, filter: 'grayscale(0) brightness(1) contrast(1)', duration: 1.7, ease: 'power3.out', delay, clearProps: 'filter' });
+}
 
 function frameFor(m) {
   let el = els.get(m.slug);
   if (!el) {
     const img = h('img', { alt: m.alt, loading: 'lazy', decoding: 'async', draggable: 'false' });
-    img.addEventListener('load', () => img.classList.add('ok'));
-    img.addEventListener('error', () => img.classList.add('ok'));
+    const loaded = () => { img._loaded = true; develop(el); };
+    img.addEventListener('load', loaded);
+    img.addEventListener('error', loaded);
+    gsap.set(img, { autoAlpha: 0 });
     el = h('a', { class: 'frame', href: `#${m.slug}`, 'data-slug': m.slug },
       h('div', { class: 'frame-img' }, img),
       h('div', { class: 'cap' },
@@ -229,6 +273,18 @@ function frameFor(m) {
       e.preventDefault();
       openViewer(m.slug, el);
     });
+    gsap.set(el, { autoAlpha: 0 });
+    // the print slides under the cursor like a loupe over a contact sheet
+    const ix = gsap.quickTo(img, 'xPercent', { duration: 0.9, ease: 'power3' });
+    const iy = gsap.quickTo(img, 'yPercent', { duration: 0.9, ease: 'power3' });
+    el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') gsap.to(img, { scale: 1.12, duration: 1, overwrite: 'auto' }); });
+    el.addEventListener('pointermove', e => {
+      if (e.pointerType !== 'mouse') return;
+      const r = el.getBoundingClientRect();
+      ix(((e.clientX - r.left) / r.width - 0.5) * -8);
+      iy(((e.clientY - r.top) / r.height - 0.5) * -8);
+    });
+    el.addEventListener('pointerleave', () => { gsap.to(img, { scale: 1, duration: 1.1, overwrite: 'auto' }); ix(0); iy(0); });
     els.set(m.slug, el);
     io.observe(el);
   }
@@ -236,7 +292,10 @@ function frameFor(m) {
   el.style.setProperty('--ar', (v.width / v.height).toFixed(4));
   el.style.setProperty('--c', v.average);
   const img = el.querySelector('img');
-  if (img.getAttribute('src') !== v.thumb) { img.classList.remove('ok'); img.src = v.thumb; }
+  if (img.getAttribute('src') !== v.thumb) {
+    if (img.getAttribute('src')) { img._developed = false; img._loaded = false; }
+    img.src = v.thumb;
+  }
   el.querySelector('.cap-r').textContent = dims(v.width, v.height);
   return el;
 }
@@ -251,14 +310,27 @@ function renderSheet() {
 function update({ animate = true } = {}) {
   list = filtered();
   writeUrl();
-  const apply = () => { renderSheet(); syncControls(); };
-  if (animate && canTransition() && list.length <= 120 && document.visibilityState === 'visible') {
-    const visible = [...$('#sheet').children].filter(el => el.classList.contains('in'));
-    const names = new Set([...visible, ...list.map(m => els.get(m.slug)).filter(el => el?.classList.contains('in'))]);
-    names.forEach(el => { el.style.viewTransitionName = `f-${el.dataset.slug}`; });
-    const t = document.startViewTransition(apply);
-    t.finished.finally(() => names.forEach(el => { el.style.viewTransitionName = ''; }));
-  } else apply();
+  const sheet = $('#sheet');
+  const before = [...sheet.children].filter(el => el._shown);
+  const flip = animate && before.length && list.length <= 160 && !reduced.matches;
+  const state = flip ? Flip.getState(before) : null;
+  if (state) sheet.style.minHeight = `${sheet.offsetHeight}px`;
+  renderSheet(); syncControls();
+  if (!state) return;
+  Flip.from(state, {
+    targets: [...sheet.children].filter(el => el._shown || isInView(el)),
+    duration: 0.8, ease: 'power3.inOut', absolute: true, scale: false, stagger: 0.012, nested: true,
+    onComplete: () => { sheet.style.minHeight = ''; ScrollTrigger.refresh(); },
+    onEnter: els => {
+      els.forEach(el => { el._shown = true; io.unobserve(el); develop(el, 0.2); });
+      return gsap.fromTo(els, { autoAlpha: 0, scale: 0.8, y: 30 }, { autoAlpha: 1, scale: 1, y: 0, duration: 0.8, ease: 'back.out(1.4)', delay: 0.2, stagger: 0.03 });
+    },
+  });
+  if (!list.length) gsap.from('#empty > *', { autoAlpha: 0, y: 24, stagger: 0.08 });
+}
+function isInView(el) {
+  const r = el.getBoundingClientRect();
+  return r.bottom > 0 && r.top < innerHeight;
 }
 
 // ---------------------------------------------------------------- download options (shared)
@@ -353,10 +425,15 @@ async function runBusy(button, hint, job) {
   if (button.classList.contains('busy')) return;
   button.classList.add('busy'); button.disabled = true;
   hint.classList.remove('err');
-  const progress = p => button.style.setProperty('--p', Math.max(0, Math.min(1, p)).toFixed(3));
+  const fill = button.querySelector('.bar-fill');
+  gsap.set(fill, { scaleX: 0 });
+  const progress = p => gsap.to(fill, { scaleX: Math.max(0, Math.min(1, p)), duration: 0.3, ease: 'power2.out', overwrite: true });
   try { await job(progress, text => { hint.textContent = text; }); }
   catch (error) { hint.textContent = error.message || 'Download fehlgeschlagen.'; hint.classList.add('err'); }
-  finally { button.classList.remove('busy'); button.disabled = false; button.style.removeProperty('--p'); }
+  finally {
+    button.classList.remove('busy'); button.disabled = false;
+    gsap.fromTo(button, { scale: 0.96 }, { scale: 1, duration: 0.9, ease: 'elastic.out(1, 0.4)' });
+  }
 }
 
 // ---------------------------------------------------------------- viewer
@@ -376,16 +453,36 @@ function openViewer(slug, fromEl, { push = true } = {}) {
   };
   if (push) { history.pushState({ viewer: true }, '', location.pathname + location.search + '#' + slug); view.pushed = true; }
   const thumb = fromEl?.querySelector('img');
-  if (thumb && canTransition() && !viewer.open) {
-    vImg.src = thumb.currentSrc || thumb.src;
-    thumb.style.viewTransitionName = 'hero';
-    const t = document.startViewTransition(() => {
-      thumb.style.viewTransitionName = '';
-      vImg.style.viewTransitionName = 'hero';
-      show();
-    });
-    t.finished.finally(() => { vImg.style.viewTransitionName = ''; });
-  } else show();
+  const wasOpen = viewer.open;
+  if (thumb && !wasOpen) vImg.src = thumb.currentSrc || thumb.src;
+  show();
+  if (!wasOpen) animateIn(thumb, m);
+}
+
+// Where the picture will sit inside the stage (object-fit: contain).
+function stageRect(v) {
+  const r = $('#frame-wrap').getBoundingClientRect();
+  const ar = v.width / v.height;
+  const w = Math.min(r.width, r.height * ar), hgt = w / ar;
+  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - hgt) / 2, width: w, height: hgt };
+}
+function flipVars(from, to) {
+  return {
+    x: from.left + from.width / 2 - (to.left + to.width / 2),
+    y: from.top + from.height / 2 - (to.top + to.height / 2),
+    scaleX: from.width / to.width, scaleY: from.height / to.height,
+  };
+}
+
+function animateIn(thumb, m) {
+  const to = stageRect(view.variant);
+  const from = thumb?.getBoundingClientRect();
+  const tl = gsap.timeline();
+  tl.fromTo(viewer, { backgroundColor: transparent(themeBg()) }, { backgroundColor: themeBg(), duration: 0.55, ease: 'power2.out', clearProps: 'backgroundColor' }, 0);
+  if (from && from.width) tl.from(vImg, { ...flipVars(from, to), duration: 1, ease: 'expo.out', clearProps: 'transform' }, 0);
+  else tl.from(vImg, { autoAlpha: 0, scale: 0.92, duration: 0.8, clearProps: 'transform' }, 0);
+  tl.from('#panel', { xPercent: 14, autoAlpha: 0, duration: 0.9 }, 0.08);
+  tl.from(['#prev', '#next'], { autoAlpha: 0, x: i => (i ? 20 : -20), duration: 0.7 }, 0.3);
 }
 
 function showMotif(m, variant, dir = 0) {
@@ -397,7 +494,9 @@ function showMotif(m, variant, dir = 0) {
   const all = viewList();
   const i = all.indexOf(m);
   $('#v-index').textContent = `${i + 1} von ${all.length}`;
-  $('#v-title').textContent = m.title;
+  const title = $('#v-title');
+  title._split?.revert();
+  title.textContent = m.title;
   const packBtn = $('#v-pack');
   packBtn.textContent = m.packInfo.name;
   packBtn.onclick = () => { closeViewer(); setPack(m.pack); $('#controls').scrollIntoView({ behavior: reduced.matches ? 'auto' : 'smooth' }); };
@@ -423,6 +522,13 @@ function showMotif(m, variant, dir = 0) {
   $('#v-options').replaceChildren(view.panel);
   setImage(v, dir);
   $('#prev').hidden = $('#next').hidden = all.length < 2;
+  if (!same) {
+    title._split = SplitText.create(title, { type: 'words,chars', mask: 'words' });
+    gsap.from(title._split.chars, { yPercent: 110, rotation: 10, duration: 0.8, stagger: 0.02, delay: 0.15 });
+    gsap.from(['#v-index', '#v-pack', ...$('#v-specs').children, ...$('#v-options .opts').children], {
+      autoAlpha: 0, y: 14, duration: 0.6, stagger: 0.022, delay: 0.2, ease: 'power3.out',
+    });
+  }
   // warm up neighbours
   for (const k of [1, -1]) { const n = all[(i + k + all.length) % all.length]; if (n) new Image().src = shown(n).preview; }
 }
@@ -430,25 +536,31 @@ function showMotif(m, variant, dir = 0) {
 let imgToken = 0;
 function setImage(v, dir) {
   const token = ++imgToken;
-  $('#crop').hidden = true;
+  $('#crop').hidden = true; $('#crop-box')._hidden = true;
   const swap = () => {
     if (token !== imgToken) return;
-    vImg.classList.remove('out-l', 'out-r');
     vImg.alt = view.motif.alt;
-    const low = new Image(); low.src = v.thumb;
     const full = new Image(); full.src = v.preview;
-    const showLow = () => { if (token === imgToken && !full.complete) { vImg.src = v.thumb; vImg.classList.add('loading'); } };
-    low.decode().then(showLow, () => {});
+    let blurred = false;
+    if (!full.complete || dir) {
+      const low = new Image(); low.src = v.thumb;
+      low.decode().then(() => {
+        if (token !== imgToken || full.complete && !dir) return;
+        if (!full.complete) { vImg.src = v.thumb; blurred = true; gsap.set(vImg, { filter: 'blur(14px)' }); }
+      }, () => {});
+    }
+    if (dir) {
+      gsap.fromTo(vImg, { x: dir * 90, autoAlpha: 0, rotation: dir * 2 }, { x: 0, autoAlpha: 1, rotation: 0, duration: 0.8, clearProps: 'transform' });
+    }
     full.decode().then(() => {
       if (token !== imgToken) return;
-      vImg.src = v.preview; vImg.classList.remove('loading');
+      vImg.src = v.preview;
+      if (blurred) gsap.to(vImg, { filter: 'blur(0px)', duration: 0.6, ease: 'power2.out', clearProps: 'filter' });
       requestAnimationFrame(placeCrop);
-    }, () => { vImg.classList.remove('loading'); });
+    }, () => gsap.set(vImg, { clearProps: 'filter' }));
   };
-  if (dir && !reduced.matches) {
-    vImg.classList.add(dir > 0 ? 'out-l' : 'out-r');
-    setTimeout(swap, 180);
-  } else swap();
+  if (dir) gsap.to(vImg, { x: -dir * 90, autoAlpha: 0, rotation: -dir * 2, duration: 0.24, ease: 'power2.in', onComplete: swap, overwrite: true });
+  else swap();
 }
 
 function step(dir) {
@@ -465,12 +577,16 @@ function closeViewer({ fromHistory = false } = {}) {
   const pushed = view.pushed;
   view.pushed = false;
   const target = els.get(view.motif?.slug)?.querySelector('.frame-img img');
-  const done = () => { viewer.close(); document.documentElement.style.overflow = ''; };
-  if (target && canTransition() && target.getBoundingClientRect().bottom > 0 && target.getBoundingClientRect().top < innerHeight) {
-    vImg.style.viewTransitionName = 'hero';
-    const t = document.startViewTransition(() => { vImg.style.viewTransitionName = ''; target.style.viewTransitionName = 'hero'; done(); });
-    t.finished.finally(() => { target.style.viewTransitionName = ''; });
-  } else done();
+  const done = () => { viewer.close(); document.documentElement.style.overflow = ''; gsap.set([vImg, '#panel', viewer], { clearProps: 'all' }); };
+  const tr = target?.getBoundingClientRect();
+  const visibleTarget = tr && tr.width && tr.bottom > 0 && tr.top < innerHeight;
+  $('#crop').hidden = true; $('#crop-box')._hidden = true;
+  const tl = gsap.timeline({ onComplete: done });
+  tl.to('#panel', { xPercent: 12, autoAlpha: 0, duration: 0.35, ease: 'power2.in' }, 0);
+  tl.to(['#prev', '#next'], { autoAlpha: 0, duration: 0.2 }, 0);
+  if (visibleTarget) tl.to(vImg, { ...flipVars(tr, vImg.getBoundingClientRect()), duration: 0.6, ease: 'expo.inOut' }, 0);
+  else tl.to(vImg, { autoAlpha: 0, scale: 0.92, duration: 0.35, ease: 'power2.in' }, 0);
+  tl.to(viewer, { backgroundColor: transparent(themeBg()), duration: 0.45, ease: 'power2.in' }, visibleTarget ? 0.2 : 0.05);
   if (!fromHistory) {
     if (pushed) history.back();
     else history.replaceState(history.state, '', location.pathname + location.search);
@@ -520,7 +636,7 @@ function placeCrop() {
   const crop = $('#crop');
   const v = view.variant;
   const t = targetSize(opts);
-  if (!viewer.open || !v || !t || opts.mode === 'fit' || !vImg.naturalWidth) { crop.hidden = true; $('#stage').classList.remove('cropping'); return; }
+  if (!viewer.open || !v || !t || opts.mode === 'fit' || !vImg.naturalWidth) { crop.hidden = true; $('#crop-box')._hidden = true; $('#stage').classList.remove('cropping'); return; }
   const wrap = $('#frame-wrap').getBoundingClientRect();
   const r = vImg.getBoundingClientRect();
   const k = r.width / v.width;
@@ -534,7 +650,12 @@ function placeCrop() {
     const s = r.width / dst.w; // displayed px per output px
     Object.assign(box.style, { left: `${-dst.x * s}px`, top: `${-dst.y * s}px`, width: `${t.w * s}px`, height: `${t.h * s}px` });
   } else {
-    Object.assign(box.style, { left: `${src.x * k}px`, top: `${src.y * k}px`, width: `${src.w * k}px`, height: `${src.h * k}px` });
+    const to = { left: src.x * k, top: src.y * k, width: src.w * k, height: src.h * k };
+    const wasHidden = box._hidden !== false;
+    box._hidden = false;
+    if ($('#stage').classList.contains('drag')) gsap.set(box, to);
+    else if (wasHidden) gsap.fromTo(box, { ...to, autoAlpha: 0, scale: 1.08 }, { autoAlpha: 1, scale: 1, duration: 0.6 });
+    else gsap.to(box, { ...to, duration: 0.6, overwrite: 'auto' });
   }
   $('#crop-label').textContent = opts.zoom > 1.01 ? `${dims(t.w, t.h)} · ${opts.zoom.toFixed(1)}×` : dims(t.w, t.h);
 }
@@ -668,6 +789,9 @@ function openPackDialog(pack) {
   $('#pd-options').replaceChildren(panel);
   if (viewer.open) viewer.append(dlg); else document.body.append(dlg);
   dlg.showModal();
+  gsap.timeline()
+    .fromTo(dlg, { autoAlpha: 0, y: 40, scale: 0.96 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.7 })
+    .from(['#pd-title', ...$('#pd-options .opts').children], { autoAlpha: 0, y: 14, stagger: 0.03, duration: 0.5 }, 0.1);
   dlg.addEventListener('close', () => { if (view.panel) view.panel.redraw(); placeCrop(); }, { once: true });
 }
 
@@ -688,10 +812,14 @@ function openPackDialog(pack) {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     const apply = () => { document.documentElement.dataset.theme = next; sync(); };
     try { localStorage.setItem('theme', next); } catch { /* private mode */ }
-    if (canTransition()) {
-      document.documentElement.classList.add('theme-switching');
-      document.startViewTransition(apply).finished.finally(() => document.documentElement.classList.remove('theme-switching'));
-    } else apply();
+    if (reduced.matches) { apply(); return; }
+    const curtain = h('div', { class: 'curtain', style: { background: THEME_BG[next] } });
+    document.body.append(curtain);
+    gsap.timeline({ onComplete: () => curtain.remove() })
+      .fromTo(curtain, { scaleY: 0, transformOrigin: '50% 0%' }, { scaleY: 1, duration: 0.5, ease: 'power4.in' })
+      .add(apply)
+      .to(curtain, { scaleY: 0, transformOrigin: '50% 100%', duration: 0.6, ease: 'power4.out' })
+      .from('.bar > *', { y: -10, autoAlpha: 0, duration: 0.5, stagger: 0.05 }, '-=0.35');
   });
 })();
 
@@ -707,6 +835,24 @@ try {
 renderTabs();
 renderControls();
 update({ animate: false });
+// Scroll: the collage tips back into depth as you leave it, and the
+// contact sheet leans with the scroll speed.
+if (!reduced.matches) {
+  gsap.to('#deck', {
+    rotationX: 22, scale: 0.86, yPercent: -6, autoAlpha: 0.15, transformPerspective: 1100, transformOrigin: '50% 100%', ease: 'none',
+    scrollTrigger: { trigger: '#hero', start: 'top top', end: 'bottom top', scrub: 0.6 },
+  });
+  gsap.to('.hero-bar', {
+    yPercent: -40, autoAlpha: 0, ease: 'none',
+    scrollTrigger: { trigger: '#hero', start: '35% top', end: 'bottom top', scrub: 0.6 },
+  });
+  const skew = gsap.quickTo('#sheet', 'skewY', { duration: 0.6, ease: 'power3' });
+  ScrollTrigger.create({
+    trigger: '#sheet', start: 'top bottom', end: 'bottom top',
+    onUpdate: self => skew(gsap.utils.clamp(-3.5, 3.5, self.getVelocity() / -450)),
+  });
+  ScrollTrigger.addEventListener('scrollEnd', () => skew(0));
+}
 const totalFiles = data.motifs.reduce((n, m) => n + m.variants.length, 0);
 $('#stats').textContent = `${data.packs.length} Packs · ${data.motifs.length} Motive · ${totalFiles} Dateien`;
 deckApi = intro({
