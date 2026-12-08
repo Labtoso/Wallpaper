@@ -1,16 +1,11 @@
 // Image export in the browser: resize, crop or fit, convert format, build ZIPs.
 
-export const PRESETS = [
+// Aspect first, then one of three resolutions.
+export const ASPECTS = [
   { id: 'original', label: 'Original' },
-  { id: 'screen', label: 'Mein Bildschirm' },
-  { id: 'uhd', label: '4K UHD', w: 3840, h: 2160 },
-  { id: 'qhd', label: 'QHD', w: 2560, h: 1440 },
-  { id: 'fhd', label: 'Full HD', w: 1920, h: 1080 },
-  { id: 'uw', label: 'Ultrawide', w: 3440, h: 1440 },
-  { id: 'phone', label: 'Android', w: 1080, h: 2400 },
-  { id: 'iphone', label: 'iPhone Pro Max', w: 1320, h: 2868 },
-  { id: 'tablet', label: 'Tablet', w: 2048, h: 2732 },
-  { id: 'custom', label: 'Eigene' },
+  { id: 'phone', label: 'Smartphone', res: [{ w: 720, h: 1600, label: 'HD+' }, { w: 1080, h: 2400, label: 'Full HD+' }, { w: 1440, h: 3200, label: 'QHD+' }] },
+  { id: 'desktop', label: 'Desktop', res: [{ w: 1920, h: 1080, label: 'Full HD' }, { w: 2560, h: 1440, label: 'QHD' }, { w: 3840, h: 2160, label: '4K' }] },
+  { id: '43', label: '4:3', res: [{ w: 1600, h: 1200, label: 'UXGA' }, { w: 2048, h: 1536, label: 'QXGA' }, { w: 2732, h: 2048, label: 'Tablet' }] },
 ];
 
 export const FORMATS = [
@@ -22,16 +17,9 @@ export const FORMATS = [
 
 const MAX_SIDE = 8192;
 
-export function screenSize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 4);
-  return { w: Math.round(screen.width * dpr), h: Math.round(screen.height * dpr) };
-}
-
-export function presetSize(id, custom) {
-  if (id === 'screen') return screenSize();
-  if (id === 'custom') return custom;
-  const p = PRESETS.find(x => x.id === id);
-  return p && p.w ? { w: p.w, h: p.h } : null;
+export function targetSize(opts) {
+  const a = ASPECTS.find(x => x.id === opts.size);
+  return a && a.res ? a.res[Math.min(opts.res ?? 1, a.res.length - 1)] : null;
 }
 
 // Picks the variant whose aspect ratio is closest to the target, then the largest.
@@ -44,13 +32,13 @@ export function bestVariant(variants, target) {
 }
 
 // Source rectangle for "cover" with a focus point (0..1) or "contain".
-export function layout(sw, sh, tw, th, mode = 'fill', focus = { x: 0.5, y: 0.5 }) {
+export function layout(sw, sh, tw, th, mode = 'fill', focus = { x: 0.5, y: 0.5 }, zoom = 1) {
   if (mode === 'fit') {
     const s = Math.min(tw / sw, th / sh);
     const w = sw * s, h = sh * s;
     return { src: { x: 0, y: 0, w: sw, h: sh }, dst: { x: (tw - w) / 2, y: (th - h) / 2, w, h } };
   }
-  const s = Math.max(tw / sw, th / sh);
+  const s = Math.max(tw / sw, th / sh) * Math.max(1, zoom);
   const w = tw / s, h = th / s;
   const x = Math.min(Math.max(focus.x * sw - w / 2, 0), sw - w);
   const y = Math.min(Math.max(focus.y * sh - h / 2, 0), sh - h);
@@ -102,13 +90,13 @@ async function decode(blob) {
 export async function render(variant, opts, base, onProgress = () => {}) {
   const blob = await fetchBlob(variant.src, p => onProgress(p * 0.7));
   const format = outputFormat(variant, opts.format);
-  const target = presetSize(opts.size, opts.custom) || { w: variant.width, h: variant.height };
+  const target = targetSize(opts) || { w: variant.width, h: variant.height };
   const tw = Math.max(1, Math.min(MAX_SIDE, Math.round(target.w)));
   const th = Math.max(1, Math.min(MAX_SIDE, Math.round(target.h)));
   const image = await decode(blob);
   onProgress(0.8);
   const sw = image.naturalWidth || image.width, sh = image.naturalHeight || image.height;
-  const { src, dst } = layout(sw, sh, tw, th, opts.mode, opts.focus);
+  const { src, dst } = layout(sw, sh, tw, th, opts.mode, opts.focus, opts.zoom);
   const canvas = document.createElement('canvas');
   canvas.width = tw; canvas.height = th;
   const ctx = canvas.getContext('2d', { alpha: format.id === 'png' });

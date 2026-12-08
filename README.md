@@ -59,13 +59,14 @@ Ohne Angabe wird der Titel aus dem Dateinamen gebildet (Wörter wie „wallpaper
 
 ## Funktionen
 
-- Pack-Index als große Typo-Liste, beim Überfahren erscheint ein Vorschaubild.
+- Startseite: Alle Motive landen auf einem Stapel und werden zu einer Collage ausgeteilt, die der Maus folgt und beim Scrollen auseinanderdriftet. Darunter werden die Packs gewählt, der Stapel mischt sich dann neu. „Neu mischen“ teilt noch einmal aus.
 - Filter nach Format (Desktop, Handy), Farbe und Sortierung (Pack, A–Z, Pixel, Farbe). Filter und Suche stehen in der URL und lassen sich teilen.
 - Suche über Titel, Pack, Farbe, Auflösung, Urheber und Tags. Taste `/` springt in die Suche.
 - Bildansicht mit Vorschau in hoher Auflösung, Pfeiltasten oder Wischen zum Blättern, `Esc` schließt.
-- Download mit Optionen: Datei-Variante, Größe (Original, eigener Bildschirm, 4K, QHD, Full HD, Ultrawide, Android, iPhone, Tablet oder eigene Maße), Füllen mit verschiebbarem Ausschnitt oder Einpassen, Format (Original, JPG, PNG, WebP). Taste `D` lädt herunter.
+- Download mit Optionen: Datei-Variante, Format (Original, Smartphone, Desktop, 4:3), Auflösung (je Format drei Stufen), Füllen oder Einpassen, Ausschnitt frei verschiebbar (ziehen, antippen) und vergrößerbar (Regler, Mausrad, zwei Finger), Dateityp (Original, JPG, PNG, WebP). Taste `D` lädt herunter.
 - Ganze Packs als ZIP in Originalqualität oder im Browser in gewünschter Größe und Format erzeugt.
-- Darkmode („Dunkelkammer“) und heller Modus („Lichttisch“), folgt standardmäßig der Systemeinstellung.
+- Dunkler und heller Modus, folgt standardmäßig der Systemeinstellung.
+- Impressum-Link im Footer, in der Bildansicht und im Pack-Dialog.
 
 ## Lokal starten
 
@@ -88,7 +89,7 @@ npm run build   # erzeugt dist/
 | `scripts/dev.mjs` | Lokale Vorschau mit automatischem Neubau |
 | `uploader/` | Windows-Upload-Programm |
 
-Schriften: Archivo und IBM Plex Mono, beide unter SIL Open Font License (Lizenztexte in `src/fonts/`).
+Schriften: Shantell Sans (handgeschriebene Druckschrift) und IBM Plex Mono, beide unter SIL Open Font License (Lizenztexte in `src/fonts/`).
 
 ## Bildrechte
 
