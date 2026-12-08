@@ -108,8 +108,8 @@ img { display: block; max-width: 100%; }
 .hero.ready .card:hover, .hero.ready .card:focus-visible { z-index: 500 !important; }
 .hero.ready .card:hover img, .hero.ready .card:focus-visible img { transform: scale(1.07); }
 @media (hover: hover) {
-  .hero.ready .deck:hover .card:not(:hover) img { filter: brightness(.45) saturate(.7); }
-  [data-theme='light'] .hero.ready .deck:hover .card:not(:hover) img { filter: saturate(.3) opacity(.5); }
+  .hero.ready .deck:has(.card:hover) .card:not(:hover) img { filter: brightness(.45) saturate(.7); }
+  [data-theme='light'] .hero.ready .deck:has(.card:hover) .card:not(:hover) img { filter: saturate(.3) opacity(.5); }
 }
 
 .hero-bar {
