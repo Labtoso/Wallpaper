@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0f0f0d">
   <meta name="color-scheme" content="dark light">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="src/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="src/fonts/shantell-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="src/fonts/plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="manifest.json" as="fetch" crossorigin>
   <link rel="stylesheet" href="src/style.css">
@@ -32,18 +32,25 @@
     <label class="search">
       <span class="visually-hidden">Suchen</span>
       <input id="q" type="search" placeholder="Suchen" autocomplete="off" spellcheck="false" enterkeyhint="search">
-      <kbd aria-hidden="true">/</kbd>
     </label>
     <button id="theme" class="theme" type="button" aria-label="Darstellung wechseln">
-      <span class="theme-dot" aria-hidden="true"></span>
       <span class="theme-label"></span>
     </button>
   </header>
 
   <main>
-    <nav class="index" aria-label="Packs">
-      <ol id="packs" class="index-list"></ol>
-    </nav>
+    <section class="hero" id="hero" aria-label="Packs und Motive">
+      <div class="deck" id="deck"></div>
+      <div class="hero-bar">
+        <div class="tabs" id="tabs" role="group" aria-label="Pack wählen">
+          <svg class="squiggle" id="squiggle" viewBox="0 0 100 12" aria-hidden="true"><path pathLength="100" d="M2 8 C 14 2, 22 11, 34 6 S 56 3, 66 7 S 88 10, 98 4"/></svg>
+        </div>
+        <div class="hero-side">
+          <span id="hero-count" class="num"></span>
+          <button type="button" id="shuffle" class="link-btn">Neu mischen</button>
+        </div>
+      </div>
+    </section>
 
     <div class="controls" id="controls">
       <div class="controls-inner">
@@ -85,10 +92,8 @@
   <footer class="foot">
     <span>© <span id="year"></span> Labtoso</span>
     <span id="stats"></span>
-    <span class="foot-keys" aria-hidden="true"><kbd>/</kbd> Suche <kbd>←</kbd><kbd>→</kbd> Blättern <kbd>D</kbd> Download <kbd>Esc</kbd> Schließen</span>
+    <a class="foot-link" href="https://labtoso.de/impressum">Impressum</a>
   </footer>
-
-  <div id="cover" class="cover" aria-hidden="true"><img alt=""></div>
 
   <dialog id="viewer" class="viewer" aria-labelledby="v-title">
     <div class="stage" id="stage">
@@ -108,21 +113,23 @@
     <aside class="panel" id="panel">
       <div class="panel-top">
         <span id="v-index" class="mono-sm"></span>
-        <button type="button" class="close" id="close">Schließen <kbd>Esc</kbd></button>
+        <button type="button" class="close" id="close">Schließen</button>
       </div>
       <h2 id="v-title" class="v-title"></h2>
       <button type="button" id="v-pack" class="v-pack link-btn"></button>
       <dl id="v-specs" class="specs"></dl>
       <div id="v-options"></div>
+      <a class="panel-foot" href="https://labtoso.de/impressum">Impressum</a>
     </aside>
   </dialog>
 
   <dialog id="pack-dialog" class="pack-dialog" aria-labelledby="pd-title">
     <form method="dialog" class="pd-head">
       <h2 id="pd-title"></h2>
-      <button class="close" value="close">Schließen <kbd>Esc</kbd></button>
+      <button class="close" value="close">Schließen</button>
     </form>
     <div id="pd-options"></div>
+    <a class="panel-foot" href="https://labtoso.de/impressum">Impressum</a>
   </dialog>
 </body>
 </html>
