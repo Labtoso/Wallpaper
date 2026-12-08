@@ -1,46 +1,51 @@
-// Home intro: every motif lands on one stack, then the stack is dealt into a
-// collage that follows the pointer and drifts apart on scroll.
+// Home collage, animated with GSAP.
+// Three layers per card, each with its own job so tweens never fight:
+//   .card    deal, gather, swap, drag/throw (x, y, rotation, scale)
+//   .card-p  pointer parallax, push-away and 3D tilt (quickTo)
+//   .card-a  endless ambient float (yoyo tweens)
+const { gsap, Draggable } = window;
 
-const rand = (a, b) => a + Math.random() * (b - a);
+const rand = gsap.utils.random;
 const MAX = 64;
 
 export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
+  const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
   let pool = motifs;
   let cards = [];
   let ready = false;
-  let busy = false;
   let size = { w: 0, h: 0 };
+  let swapCall = null;
 
   function pick() {
-    const order = [...pool].sort(() => Math.random() - 0.5).slice(0, MAX);
-    return order.map(m => {
+    return gsap.utils.shuffle([...pool]).slice(0, MAX).map(m => {
       const v = m.tall && m.wide ? (Math.random() < 0.35 ? m.tall : m.wide) : m.primary;
       return { m, v, ar: v.width / v.height };
     });
   }
 
   function build(items) {
+    cards.forEach(c => { c.drag?.kill(); c.ambient?.forEach(t => t.kill()); });
     deck.replaceChildren();
     cards = items.map(({ m, v, ar }) => {
       const img = document.createElement('img');
       img.src = v.thumb; img.alt = ''; img.decoding = 'async'; img.draggable = false;
-      const inner = document.createElement('span');
-      inner.className = 'card-p';
-      inner.append(img);
+      const a = document.createElement('span'); a.className = 'card-a'; a.append(img);
+      const p = document.createElement('span'); p.className = 'card-p'; p.append(a);
       const el = document.createElement('button');
-      el.type = 'button';
-      el.className = 'card';
+      el.type = 'button'; el.className = 'card';
       el.setAttribute('aria-label', `${m.title} öffnen`);
       el.style.setProperty('--c', v.average);
-      el.append(inner);
-      el.addEventListener('click', () => { if (ready) onOpen(m.slug, el); });
+      el.append(p);
+      gsap.set(p, { transformPerspective: 900 });
+      const card = { el, p, a, img, m, v, ar };
+      if (!fine) el.addEventListener('click', () => { if (ready) onOpen(m.slug, el); });
       deck.append(el);
-      return { el, inner, img, m, v, ar, x: 0, y: 0, w: 0, h: 0, rot: 0, depth: 1 };
+      return card;
     });
   }
 
-  // Loose grid with jitter: every card gets roughly the same area.
+  // Loose grid with jitter; every card gets about the same area.
   function layout() {
     const W = deck.clientWidth, H = deck.clientHeight;
     size = { w: W, h: H };
@@ -49,236 +54,262 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     const rows = Math.ceil(n / cols);
     const cw = W / cols, ch = H / rows;
     const area = cw * ch * (n < 8 ? 0.42 : 0.62);
-    const slots = [];
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) slots.push([c, r]);
-    slots.sort(() => Math.random() - 0.5);
-    cards.forEach((card, i) => {
-      const [c, r] = slots[i];
-      let w = Math.sqrt(area * card.ar), h = w / card.ar;
+    const slots = gsap.utils.shuffle(Array.from({ length: cols * rows }, (_, i) => [i % cols, Math.floor(i / cols)]));
+    cards.forEach((c, i) => {
+      const [col, row] = slots[i];
+      let w = Math.sqrt(area * c.ar), h = w / c.ar;
       const fit = Math.min(1, (cw * 1.25) / w, (ch * 1.25) / h);
       w *= fit; h *= fit;
-      const shift = r % 2 ? cw * 0.25 : -cw * 0.25;
-      card.x = (c + 0.5) * cw + shift + rand(-0.18, 0.18) * cw;
-      card.y = (r + 0.5) * ch + rand(-0.18, 0.18) * ch;
-      const mx = Math.max(0, (W - w) / 2) , my = Math.max(0, (H - h) / 2);
-      card.x = Math.min(W / 2 + mx + w * 0.08, Math.max(W / 2 - mx - w * 0.08, card.x));
-      card.y = Math.min(H / 2 + my + h * 0.05, Math.max(H / 2 - my - h * 0.05, card.y));
-      card.w = w; card.h = h;
-      card.rot = rand(-6, 6);
-      card.depth = rand(0.35, 1.25);
-      Object.assign(card.el.style, {
-        width: `${w}px`, height: `${h}px`, left: `${card.x - w / 2}px`, top: `${card.y - h / 2}px`,
-        zIndex: String(Math.round(card.depth * 100)),
-      });
-      seed(card);
+      let x = (col + 0.5) * cw + (row % 2 ? 0.25 : -0.25) * cw + rand(-0.18, 0.18) * cw;
+      let y = (row + 0.5) * ch + rand(-0.18, 0.18) * ch;
+      const mx = Math.max(0, (W - w) / 2), my = Math.max(0, (H - h) / 2);
+      x = gsap.utils.clamp(W / 2 - mx - w * 0.08, W / 2 + mx + w * 0.08, x);
+      y = gsap.utils.clamp(H / 2 - my - h * 0.05, H / 2 + my + h * 0.05, y);
+      Object.assign(c, { x, y, w, h, rot: rand(-6, 6), depth: rand(0.35, 1.25) });
+      c.home = { x: 0, y: 0, rot: c.rot };
+      Object.assign(c.el.style, { width: `${w}px`, height: `${h}px`, left: `${x - w / 2}px`, top: `${y - h / 2}px`, zIndex: String(Math.round(c.depth * 100)) });
     });
   }
 
-  // Transform that puts a card onto the central stack.
-  function stacked(card, i) {
-    const target = Math.min(size.w * 0.34, size.h * 0.5 * card.ar, 460);
-    const s = target / card.w;
-    const dx = size.w / 2 - card.x, dy = size.h / 2 - card.y;
-    const r = (i % 2 ? 1 : -1) * rand(1, 5);
-    return `translate(${dx}px, ${dy}px) rotate(${r}deg) scale(${s})`;
-  }
-  const placed = card => `translate(0px, 0px) rotate(${card.rot}deg) scale(1)`;
-
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  const decoded = () => Promise.all(cards.map(c => c.img.decode().catch(() => {})));
-
-  async function play() {
-    busy = true; ready = false; live = false;
-    hero.classList.remove('ready');
-    if (reduced.matches) {
-      cards.forEach(c => { c.el.style.transform = placed(c); c.el.style.opacity = '1'; });
-      counter.textContent = label(cards.length);
-      ready = true; busy = false; hero.classList.add('ready');
-      return;
-    }
-    await Promise.race([decoded(), wait(2500)]);
-    const n = cards.length;
-    // 1. drop every card onto the stack, faster and faster
-    let t = 0;
-    const stacks = cards.map((c, i) => stacked(c, i));
-    cards.forEach((c, i) => {
-      c.el.style.opacity = '0';
-      c.el.style.zIndex = String(i + 1);
-      c.el.style.transform = stacks[i];
-    });
-    for (let i = 0; i < n; i++) {
-      const c = cards[i];
-      const gap = Math.max(26, 150 * Math.pow(0.86, i));
-      c.el.animate([
-        { opacity: 0, transform: stacks[i] + ' translateY(-60px) scale(1.12)' },
-        { opacity: 1, transform: stacks[i] },
-      ], { duration: 260, delay: t, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' });
-      setTimeout(() => { counter.textContent = label(i + 1); }, t + 120);
-      t += gap;
-    }
-    await wait(t + 380);
-    // 2. deal: top card first, slight overshoot
-    const deals = [];
-    for (let k = 0; k < n; k++) {
-      const i = n - 1 - k;
-      const c = cards[i];
-      c.el.getAnimations().forEach(a => a.cancel());
-      c.el.style.opacity = '1';
-      c.el.style.zIndex = String(Math.round(c.depth * 100));
-      const a = c.el.animate([
-        { transform: stacks[i] },
-        { transform: placed(c) },
-      ], { duration: 1150, delay: k * Math.max(14, 420 / n), easing: 'cubic-bezier(.16,1.18,.3,1)', fill: 'both' });
-      deals.push(a.finished.then(() => { c.el.style.transform = placed(c); a.cancel(); }));
-    }
-    await Promise.all(deals);
-    ready = true; busy = false; live = true;
-    hero.classList.add('ready');
-  }
-
-  async function gather() {
-    busy = true; ready = false; live = false;
-    await new Promise(r => setTimeout(r, reduced.matches ? 0 : 260));
-    hero.classList.remove('ready');
-    if (reduced.matches) return;
-    const n = cards.length;
-    await Promise.all(cards.map((c, i) => {
-      const a = c.el.animate([{ transform: placed(c) }, { transform: stacked(c, i), opacity: 0.0 }],
-        { duration: 650, delay: i * Math.max(8, 260 / n), easing: 'cubic-bezier(.7,0,.25,1)', fill: 'forwards' });
-      return a.finished;
-    }));
+  function stackVars(c, i) {
+    const target = Math.min(size.w * 0.34, size.h * 0.5 * c.ar, 460);
+    return { x: size.w / 2 - c.x, y: size.h / 2 - c.y, rotation: (i % 2 ? 1 : -1) * rand(1, 5), scale: target / c.w };
   }
 
   const label = k => `${k} ${k === 1 ? 'Motiv' : 'Motive'}`;
 
-  // ---- live motion: one rAF loop, springs on transform only -------------
-  // Each card floats on its own slow Lissajous path, leans towards the
-  // pointer, gets nudged away when the pointer comes close and now and then
-  // trades places with another card. Everything is spring-damped.
-  let amp = 0, live = false, visible = true, raf = 0, last = 0, nextSwap = 0;
-  const ptr = { x: -9999, y: -9999, nx: 0, ny: 0, sx: 0, sy: 0, inside: false };
-  let hovered = null;
-
-  function seed(card) {
-    Object.assign(card, {
-      hx: card.x, hy: card.y, hr: card.rot,            // home (can change on swap)
-      px: 0, py: 0, vx: 0, vy: 0, pr: 0, vr: 0,        // spring state relative to layout
-      tx3: 0, ty3: 0,                                  // tilt
-      f1: rand(0.05, 0.11), f2: rand(0.04, 0.09), f3: rand(0.03, 0.07),
-      p1: rand(0, 6.28), p2: rand(0, 6.28), p3: rand(0, 6.28),
+  // ---------------------------------------------------------------- deal
+  function deal({ quick = false } = {}) {
+    ready = false;
+    hero.classList.remove('ready');
+    const n = cards.length;
+    if (reduced.matches) {
+      cards.forEach(c => gsap.set(c.el, { x: 0, y: 0, rotation: c.rot, scale: 1, autoAlpha: 1 }));
+      counter.textContent = label(n);
+      afterDeal();
+      return Promise.resolve();
+    }
+    const stacks = cards.map(stackVars);
+    cards.forEach((c, i) => gsap.set(c.el, { ...stacks[i], autoAlpha: 0, zIndex: i + 1 }));
+    const tl = gsap.timeline({ onComplete: afterDeal });
+    // 1. cards drop onto the stack, faster and faster
+    let k = 0;
+    tl.fromTo(cards.map(c => c.el), { autoAlpha: 0, yPercent: -18, scale: i => stacks[i].scale * 1.12 }, {
+      autoAlpha: 1, yPercent: 0, scale: i => stacks[i].scale,
+      duration: quick ? 0.35 : 0.45, ease: 'power3.out',
+      stagger: {
+        amount: quick ? 0.45 : Math.min(2.2, 0.55 + n * 0.06), ease: 'power2.out',
+        onStart() { k++; counter.textContent = label(k); },
+      },
+    }, 0);
+    // a short breath, the stack tightens
+    tl.to(cards.map(c => c.el), { scale: i => stacks[i].scale * 0.94, duration: 0.22, ease: 'power2.inOut' }, '+=0.05');
+    // 2. deal: top card first, springy settle
+    tl.add(() => cards.forEach(c => { c.el.style.zIndex = String(Math.round(c.depth * 100)); }));
+    const order = [...cards].reverse();
+    tl.to(order.map(c => c.el), {
+      x: 0, y: 0, scale: 1, rotation: i => order[i].rot,
+      duration: 1.3, ease: 'elastic.out(1, 0.78)',
+      stagger: { amount: Math.min(0.7, 0.2 + n * 0.012) },
     });
+    return tl.then();
   }
 
-  function step(now) {
-    raf = 0;
-    const dt = Math.min(2.5, last ? (now - last) / 16.667 : 1);
-    last = now;
-    const t = now / 1000;
-    amp += ((live ? 1 : 0) - amp) * (live ? 0.02 : 0.12) * dt;
-    ptr.sx += (ptr.nx - ptr.sx) * 0.06 * dt;
-    ptr.sy += (ptr.ny - ptr.sy) * 0.06 * dt;
-    const scroll = Math.min(window.scrollY, size.h * 1.2);
+  function afterDeal() {
+    ready = true;
+    hero.classList.add('ready');
+    cards.forEach(c => {
+      if (!reduced.matches) startAmbient(c);
+      if (fine) makeDraggable(c);
+    });
+    startSwaps();
+  }
+
+  // ---------------------------------------------------------------- leave animations
+  function scatter() {
+    stopSwaps();
+    ready = false;
+    hero.classList.remove('ready');
+    if (reduced.matches || !cards.length) return Promise.resolve();
+    cards.forEach(c => c.drag?.disable());
+    const cx = size.w / 2, cy = size.h / 2;
+    return gsap.to(cards.map(c => c.el), {
+      x: i => gsap.getProperty(cards[i].el, 'x') + (cards[i].x - cx) * 1.5,
+      y: i => gsap.getProperty(cards[i].el, 'y') + (cards[i].y - cy) * 1.5 + 50,
+      rotation: () => rand(-35, 35), scale: 0.65, autoAlpha: 0,
+      duration: 0.55, ease: 'power3.in', stagger: { amount: 0.22, from: 'random' },
+    }).then();
+  }
+
+  function gatherToStack() {
+    stopSwaps();
+    ready = false;
+    hero.classList.remove('ready');
+    if (reduced.matches) return Promise.resolve();
+    cards.forEach(c => c.drag?.disable());
+    return gsap.to(cards.map(c => c.el), {
+      x: i => stackVars(cards[i], i).x, y: i => stackVars(cards[i], i).y,
+      rotation: () => rand(-8, 8), scale: i => stackVars(cards[i], i).scale, autoAlpha: 0,
+      duration: 0.7, ease: 'power4.inOut', stagger: { amount: 0.3, from: 'random' },
+    }).then();
+  }
+
+  // ---------------------------------------------------------------- live: ambient float
+  function startAmbient(c) {
+    const amp = 5 + c.depth * 8;
+    gsap.set(c.a, { x: 0, y: 0, rotation: 0 });
+    c.ambient = [
+      gsap.to(c.a, { x: rand(-amp, amp), duration: rand(3.2, 5.5), ease: 'sine.inOut', repeat: -1, yoyo: true }),
+      gsap.to(c.a, { y: rand(-amp, amp), duration: rand(3.8, 6.5), ease: 'sine.inOut', repeat: -1, yoyo: true }),
+      gsap.to(c.a, { rotation: rand(-1.6, 1.6), duration: rand(4.5, 7.5), ease: 'sine.inOut', repeat: -1, yoyo: true }),
+    ];
+  }
+
+  // ---------------------------------------------------------------- live: swaps
+  const dist = (m, a) => Math.hypot(m.x + m.home.x - a.x - a.home.x, m.y + m.home.y - a.y - a.home.y);
+  function startSwaps() {
+    stopSwaps();
+    if (reduced.matches || cards.length < 4) return;
+    const tick = () => {
+      swapCall = gsap.delayedCall(rand(2.4, 4), tick);
+      if (!visible || document.hidden) return;
+      const free = cards.filter(c => !c.busy && !c.el.matches(':hover'));
+      const a = free.length ? gsap.utils.random(free) : null;
+      if (!a) return;
+      const b = free.filter(c => c !== a).sort((m, n) => dist(m, a) - dist(n, a))[Math.random() < 0.5 ? 0 : 1];
+      if (!b) return;
+      const pa = { x: a.x + a.home.x, y: a.y + a.home.y, rot: a.home.rot };
+      const pb = { x: b.x + b.home.x, y: b.y + b.home.y, rot: b.home.rot };
+      a.home = { x: pb.x - a.x, y: pb.y - a.y, rot: pb.rot };
+      b.home = { x: pa.x - b.x, y: pa.y - b.y, rot: pa.rot };
+      a.el.style.zIndex = String(Math.max(+a.el.style.zIndex, +b.el.style.zIndex) + 1);
+      for (const c of [a, b]) {
+        c.busy = true;
+        gsap.timeline({ onComplete: () => { c.busy = false; } })
+          .to(c.el, { scale: 0.92, duration: 0.35, ease: 'power2.out' })
+          .to(c.el, { x: c.home.x, y: c.home.y, rotation: c.home.rot, duration: 1.3, ease: 'expo.inOut' }, 0.1)
+          .to(c.el, { scale: 1, duration: 0.7, ease: 'back.out(2)' }, '-=0.45');
+      }
+    };
+    swapCall = gsap.delayedCall(rand(1.6, 2.6), tick);
+  }
+  function stopSwaps() { swapCall?.kill(); swapCall = null; }
+
+  // ---------------------------------------------------------------- live: drag and throw (mouse)
+  function makeDraggable(c) {
+    if (c.drag) { c.drag.enable(); return; }
+    const spin = gsap.quickTo(c.el, 'rotation', { duration: 0.5, ease: 'power3' });
+    let lastX = 0;
+    const done = d => {
+      c.home = { x: d.x, y: d.y, rot: c.home.rot };
+      spin(c.home.rot);
+      c.el.style.zIndex = String(Math.round(c.depth * 100) + 200);
+      c.busy = false;
+    };
+    c.drag = Draggable.create(c.el, {
+      type: 'x,y', inertia: true, dragClickables: true, zIndexBoost: false, minimumMovement: 4,
+      bounds: { minX: -c.x - c.w * 0.2, maxX: size.w - c.x + c.w * 0.2, minY: -c.y - c.h * 0.2, maxY: size.h - c.y + c.h * 0.2 },
+      onPress() { c.busy = true; lastX = this.x; c.el.style.zIndex = '600'; gsap.to(c.el, { scale: 1.06, duration: 0.3, ease: 'power3.out' }); },
+      onRelease() { gsap.to(c.el, { scale: 1, duration: 0.7, ease: 'elastic.out(1, 0.5)' }); if (!this.isDragging && !this.isThrowing) c.busy = false; },
+      onDrag() { spin(c.home.rot + gsap.utils.clamp(-18, 18, (this.x - lastX) * 1.5)); lastX = this.x; },
+      onThrowUpdate() { spin(c.home.rot + gsap.utils.clamp(-18, 18, (this.x - lastX) * 2)); lastX = this.x; },
+      onThrowComplete() { done(this); },
+      onDragEnd() { if (!this.isThrowing) done(this); },
+      onClick() { if (ready) onOpen(c.m.slug, c.el); },
+    })[0];
+  }
+
+  // ---------------------------------------------------------------- live: pointer field + scroll drift
+  let visible = true;
+  const ptr = { x: 0, y: 0, nx: 0, ny: 0, inside: false };
+  const movers = new WeakMap();
+  const moverOf = c => {
+    if (!movers.has(c)) movers.set(c, {
+      x: gsap.quickTo(c.p, 'x', { duration: 0.9, ease: 'power3' }),
+      y: gsap.quickTo(c.p, 'y', { duration: 0.9, ease: 'power3' }),
+      rx: gsap.quickTo(c.p, 'rotationX', { duration: 0.8, ease: 'power3' }),
+      ry: gsap.quickTo(c.p, 'rotationY', { duration: 0.8, ease: 'power3' }),
+    });
+    return movers.get(c);
+  };
+  let queued = false;
+  function field() {
+    queued = false;
+    if (!ready) return;
     const rect = deck.getBoundingClientRect();
     const R = Math.max(160, Math.min(size.w, size.h) * 0.32);
-
-    if (live && now > nextSwap && cards.length > 3 && !reduced.matches) {
-      nextSwap = now + rand(2600, 4200);
-      const pool = cards.filter(c => c !== hovered);
-      const a = pool[Math.floor(Math.random() * pool.length)];
-      // swap with a neighbour so the move stays short and readable
-      const b = pool.filter(c => c !== a).sort((m, n) => Math.hypot(m.hx - a.hx, m.hy - a.hy) - Math.hypot(n.hx - a.hx, n.hy - a.hy))[Math.floor(Math.random() * 2)];
-      if (a && b) {
-        [a.hx, b.hx] = [b.hx, a.hx]; [a.hy, b.hy] = [b.hy, a.hy]; [a.hr, b.hr] = [b.hr, a.hr];
-        const z = Math.max(+a.el.style.zIndex, +b.el.style.zIndex) + 1;
-        a.el.style.zIndex = String(z);
-      }
-    }
-
+    const scroll = Math.min(window.scrollY, size.h * 1.2);
     for (const c of cards) {
-      // target offset from the card's layout spot
-      let gx = (c.hx - c.x) * amp + Math.sin(t * c.f1 * 6.28 + c.p1) * 9 * c.depth * amp;
-      let gy = (c.hy - c.y) * amp + Math.cos(t * c.f2 * 6.28 + c.p2) * 7 * c.depth * amp;
-      let gr = (c.hr - c.rot) * amp + Math.sin(t * c.f3 * 6.28 + c.p3) * 1.2 * amp;
-      // pointer field
-      let tiltX = 0, tiltY = 0;
-      if (ptr.inside && live) {
-        const cx = rect.left + c.x + c.px, cy = rect.top + c.y + c.py;
+      const mv = moverOf(c);
+      let gx = ptr.nx * c.depth * -22, gy = ptr.ny * c.depth * -16 - scroll * (c.depth - 0.3) * 0.55;
+      let rx = 0, ry = 0;
+      if (ptr.inside) {
+        const cx = rect.left + c.x + gsap.getProperty(c.el, 'x'), cy = rect.top + c.y + gsap.getProperty(c.el, 'y');
         const dx = cx - ptr.x, dy = cy - ptr.y, d = Math.hypot(dx, dy) || 1;
-        if (d < R && c !== hovered) {
-          const f = (1 - d / R) ** 2 * 46 * c.depth;
-          gx += (dx / d) * f; gy += (dy / d) * f;
-        }
+        if (d < R && !c.el.matches(':hover') && !c.busy) { const f = (1 - d / R) ** 2 * 46 * c.depth; gx += (dx / d) * f; gy += (dy / d) * f; }
         const near = Math.max(0, 1 - d / (R * 1.6));
-        tiltY = Math.max(-1, Math.min(1, -dx / R)) * 10 * near;
-        tiltX = Math.max(-1, Math.min(1, dy / R)) * 8 * near;
+        ry = gsap.utils.clamp(-1, 1, -dx / R) * 12 * near;
+        rx = gsap.utils.clamp(-1, 1, dy / R) * 9 * near;
       }
-      gx += ptr.sx * c.depth * -22;
-      gy += ptr.sy * c.depth * -16 - scroll * (c.depth - 0.3) * 0.55;
-      // springs
-      c.vx = (c.vx + (gx - c.px) * 0.045 * dt) * Math.pow(0.84, dt);
-      c.vy = (c.vy + (gy - c.py) * 0.045 * dt) * Math.pow(0.84, dt);
-      c.vr = (c.vr + (gr - c.pr) * 0.05 * dt) * Math.pow(0.84, dt);
-      c.px += c.vx * dt; c.py += c.vy * dt; c.pr += c.vr * dt;
-      c.tx3 += (tiltX - c.tx3) * 0.1 * dt; c.ty3 += (tiltY - c.ty3) * 0.1 * dt;
-      c.inner.style.transform =
-        `translate3d(${c.px.toFixed(2)}px, ${c.py.toFixed(2)}px, 0) rotate(${c.pr.toFixed(3)}deg) ` +
-        `perspective(900px) rotateX(${c.tx3.toFixed(2)}deg) rotateY(${c.ty3.toFixed(2)}deg)`;
+      mv.x(gx); mv.y(gy); mv.rx(rx); mv.ry(ry);
     }
-    if (visible && !document.hidden) raf = requestAnimationFrame(step);
   }
-  const kick = () => { if (!raf && visible && !document.hidden) { last = 0; raf = requestAnimationFrame(step); } };
-
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(field); } };
   if (!reduced.matches) {
-    new IntersectionObserver(([e]) => { visible = e.isIntersecting; kick(); }).observe(hero);
-    document.addEventListener('visibilitychange', kick);
     hero.addEventListener('pointermove', e => {
       if (e.pointerType !== 'mouse') return;
       const r = hero.getBoundingClientRect();
-      ptr.x = e.clientX; ptr.y = e.clientY; ptr.inside = true;
-      ptr.nx = (e.clientX - r.left) / r.width * 2 - 1;
-      ptr.ny = (e.clientY - r.top) / r.height * 2 - 1;
+      Object.assign(ptr, { x: e.clientX, y: e.clientY, inside: true, nx: (e.clientX - r.left) / r.width * 2 - 1, ny: (e.clientY - r.top) / r.height * 2 - 1 });
+      queue();
     }, { passive: true });
-    hero.addEventListener('pointerleave', () => { ptr.inside = false; ptr.nx = 0; ptr.ny = 0; hovered = null; });
-    deck.addEventListener('pointerover', e => { hovered = cards.find(c => c.el === e.target.closest('.card')) || null; });
-    kick();
+    hero.addEventListener('pointerleave', () => { Object.assign(ptr, { inside: false, nx: 0, ny: 0 }); queue(); });
+    addEventListener('scroll', () => { if (window.scrollY < size.h * 1.3) queue(); }, { passive: true });
+    new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      cards.forEach(c => c.ambient?.forEach(t => (visible ? t.resume() : t.pause())));
+    }).observe(hero);
   }
 
+  // ---------------------------------------------------------------- resize
   let resizeTimer;
   new ResizeObserver(() => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      if (busy || Math.abs(deck.clientWidth - size.w) < 2 && Math.abs(deck.clientHeight - size.h) < 2) return;
+      if (!ready || (Math.abs(deck.clientWidth - size.w) < 2 && Math.abs(deck.clientHeight - size.h) < 2)) return;
+      cards.forEach(c => { c.drag?.kill(); c.drag = null; });
       layout();
-      cards.forEach(c => { c.el.style.transform = placed(c); });
-    }, 150);
+      gsap.to(cards.map(c => c.el), { x: 0, y: 0, rotation: i => cards[i].rot, duration: 0.8, ease: 'expo.out' });
+      if (fine) cards.forEach(makeDraggable);
+    }, 180);
   }).observe(deck);
 
-  // Re-deal with a new set; rapid clicks only play the latest request.
+  // ---------------------------------------------------------------- queued re-deals
   let pending = null, running = false;
-  async function redeal() {
+  async function run() {
     if (running) return;
     running = true;
+    let first = !cards.length;
     while (pending) {
       const next = pending; pending = null;
       if (next.list) pool = next.list;
-      if (cards.length) await gather();
+      if (cards.length) await (next.mode === 'scatter' ? scatter() : gatherToStack());
       build(pick());
       layout();
-      await play();
+      await deal({ quick: !first });
+      first = false;
     }
     running = false;
   }
 
-  shuffleButton.addEventListener('click', () => { pending = { list: null }; redeal(); });
-
-  pending = { list: null };
-  redeal();
+  shuffleButton.addEventListener('click', () => { pending = { mode: 'gather' }; run(); });
+  pending = { mode: 'gather' };
+  run();
 
   return {
     show(list) {
       if (!list.length) return;
-      pending = { list };
-      redeal();
+      pending = { list, mode: 'scatter' };
+      run();
     },
   };
 }

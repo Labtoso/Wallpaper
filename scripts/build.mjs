@@ -123,6 +123,10 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
   await copyFile(path.join(root, 'index.html'), path.join(staging, 'index.html'));
   await copyFile(path.join(root, 'favicon.svg'), path.join(staging, 'favicon.svg'));
   await cp(path.join(root, 'src'), path.join(staging, 'src'), { recursive: true });
+  await mkdir(path.join(staging, 'vendor'), { recursive: true });
+  for (const file of ['gsap', 'Flip', 'SplitText', 'Draggable', 'InertiaPlugin', 'ScrollTrigger']) {
+    await copyFile(path.join(root, 'node_modules', 'gsap', 'dist', `${file}.min.js`), path.join(staging, 'vendor', `${file}.min.js`));
+  }
 
   // Originals and previews
   for (const file of files) {
