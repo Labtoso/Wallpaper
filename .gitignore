@@ -1,8 +1,6 @@
 dist/
-*.tar.gz
-*.log
+dist.tmp-*/
 node_modules/
+.cache/
 _old/
-.openai/
-.build-*/
-.test-*/
+*.log

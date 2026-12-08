@@ -1,105 +1,80 @@
-import test from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { once } from 'node:events';
-import { scanAssets, generateCatalog } from '../lib/catalog.mjs';
-import { crc32 } from '../lib/zip.mjs';
-import { startPreview } from '../preview.mjs';
+import { baseName, humanTitle, slugify, scan } from '../scripts/catalog.mjs';
+import { writeZip, crc32 } from '../scripts/zip.mjs';
+import { colorFamily, palette } from '../scripts/build.mjs';
 
-const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0P8AAAAASUVORK5CYII=', 'base64');
-async function fixture(t) {
-  const root = await mkdtemp(path.join(project, '.test-'));
-  t.after(async () => {
-    if (path.dirname(root) !== project || !path.basename(root).startsWith('.test-')) throw new Error('Unexpected test directory');
-    await rm(root, { recursive: true, force: true });
-  });
-  await mkdir(path.join(root, 'assets'));
-  return root;
-}
-function entries(zip) {
-  const result = [];
-  let offset = 0;
-  while (zip.readUInt32LE(offset) === 0x04034b50) {
-    const size = zip.readUInt32LE(offset + 18);
-    const length = zip.readUInt16LE(offset + 26);
-    const name = zip.subarray(offset + 30, offset + 30 + length).toString('utf8');
-    const data = zip.subarray(offset + 30 + length, offset + 30 + length + size);
-    assert.equal(crc32(data), zip.readUInt32LE(offset + 14), 'Archive CRC must match original bytes');
-    result.push({ name, data });
-    offset += 30 + length + size;
-  }
-  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
-  assert.equal(zip.readUInt16LE(zip.length - 12), result.length);
-  return result;
-}
-
-test('folder names become categories; nested files, spaces and umlauts work; paired thumbnails stay hidden', async t => {
-  const root = await fixture(t);
-  await mkdir(path.join(root, 'assets', 'Grün & Ruhe', 'Unterordner'), { recursive: true });
-  await mkdir(path.join(root, 'assets', 'Leer'));
-  await mkdir(path.join(root, 'assets', '.versteckt'));
-  for (const name of ['101-full.png', '101-thumb.png', 'Grün & Ruhe/Unterordner/Ein Bild.png', '.versteckt/geheim.png']) {
-    await writeFile(path.join(root, 'assets', name), pixel);
-  }
-  await writeFile(path.join(root, 'assets', 'Grün & Ruhe', 'sources.json'), JSON.stringify({ 'Unterordner/Ein Bild.png': { title:'Ruhe', author:'Test', url:'https://example.com/photo' } }));
-  const catalog = await scanAssets(root);
-  assert.deepEqual(catalog.packs.map(p => [p.name, p.count]), [['Sammlung',1], ['Grün & Ruhe',1], ['Leer',0]]);
-  assert.equal(catalog.photos.length, 2);
-  assert.equal(catalog.photos[0].preview, 'assets/101-thumb.png');
-  const photo = catalog.photos.find(p => p.packId === 'Grün & Ruhe');
-  assert.equal(photo.title, 'Ruhe');
-  assert.equal(photo.author, 'Test');
-  assert.equal(photo.width, 1);
-  assert.equal(photo.height, 1);
-  assert.equal(photo.src, 'assets/Gr%C3%BCn%20%26%20Ruhe/Unterordner/Ein%20Bild.png');
+test('size suffixes are stripped to find variants', () => {
+  assert.equal(baseName('wallpaper_minecraft_beach_3840x2160.png'), 'wallpaper_minecraft_beach');
+  assert.equal(baseName('wallpaper_minecraft_beach_1140x2560.png'), 'wallpaper_minecraft_beach');
+  assert.equal(baseName('SS_Cherry_Wallpaper_04_9x16.png'), 'SS_Cherry_Wallpaper_04');
+  assert.equal(baseName('Berg-mobile.jpg'), 'Berg');
+  assert.equal(baseName('1015-full.jpg'), '1015');
+  assert.equal(baseName('4k.jpg'), '4k');
 });
 
-test('whole collection and individual packs contain only the correct, unmodified originals', async t => {
-  const root = await fixture(t);
-  await mkdir(path.join(root, 'assets', 'Pack'));
-  await writeFile(path.join(root, 'assets', 'eins.png'), pixel);
-  await writeFile(path.join(root, 'assets', 'Pack', 'zwei.png'), pixel);
-  const output = path.join(root, 'dist');
-  const catalog = await generateCatalog(root, output);
-  const all = entries(await readFile(path.join(output, catalog.archive)));
-  assert.deepEqual(all.map(e => e.name).sort(), ['Pack/zwei.png', 'eins.png']);
-  all.forEach(e => assert.deepEqual(e.data, pixel));
-  const pack = catalog.packs.find(p => p.id === 'Pack');
-  const selected = entries(await readFile(path.join(output, pack.archive)));
-  assert.deepEqual(selected.map(e => e.name), ['zwei.png']);
-  const before = (await stat(path.join(output, catalog.archive))).mtimeMs;
-  const unchanged = await generateCatalog(root, output, catalog.version);
-  assert.equal(unchanged.version, catalog.version);
-  assert.equal((await stat(path.join(output, catalog.archive))).mtimeMs, before, 'Unchanged packs must not rebuild');
+test('titles drop noise and pack words', () => {
+  assert.equal(humanTitle('wallpaper_minecraft_warm_ocean', 'Minecraft Cozy Scenes'), 'Warm Ocean');
+  assert.equal(humanTitle('nebel-im-wald', ''), 'Nebel Im Wald');
+  assert.equal(slugify('Grüne Weite!'), 'gruene-weite');
 });
 
-test('new folders appear during a running preview; downloads work and private source paths stay inaccessible', async t => {
-  const root = await fixture(t);
-  const server = startPreview(root, 0);
-  await once(server, 'listening');
-  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-  const url = 'http://127.0.0.1:' + server.address().port;
-  const first = await fetch(url + '/catalog.json').then(r => r.json());
-  assert.equal(first.photos.length, 0);
-  await mkdir(path.join(root, 'assets', 'Neu #1'));
-  await writeFile(path.join(root, 'assets', 'Neu #1', 'Bild.png'), pixel);
-  const next = await fetch(url + '/catalog.json').then(r => r.json());
-  assert.notEqual(next.version, first.version);
-  assert.equal(next.packs[0].name, 'Neu #1');
-  const response = await fetch(url + '/' + next.photos[0].src);
-  assert.equal(response.status, 200);
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()), pixel);
-  const zip = await fetch(url + '/' + next.packs[0].archive);
-  assert.equal(zip.headers.get('content-type'), 'application/zip');
-  assert.equal(entries(Buffer.from(await zip.arrayBuffer())).length, 1);
-  assert.equal((await fetch(url + '/.git/config')).status, 404);
-  assert.equal((await fetch(url + '/photos.json')).status, 404);
-  assert.equal((await fetch(url + '/assets/%2e%2e%5cREADME.md')).status, 403);
-  await rm(path.join(root, 'assets', 'Neu #1', 'Bild.png'));
-  const removed = await fetch(url + '/catalog.json').then(r => r.json());
-  assert.equal(removed.packs[0].count, 0);
-  assert.equal((await fetch(url + '/' + next.photos[0].src)).status, 404);
+test('scan groups variants, skips thumbs and hidden files, reads sources.json', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'wp-'));
+  try {
+    const a = path.join(dir, 'assets');
+    await mkdir(path.join(a, 'Wald', 'Extra'), { recursive: true });
+    await mkdir(path.join(a, '.versteckt'), { recursive: true });
+    for (const f of ['Wald/Nebel_3840x2160.jpg', 'Wald/Nebel_1080x2400.jpg', 'Wald/Extra/Moos.png', '1-full.jpg', '1-thumb.jpg', '.versteckt/x.jpg', 'Wald/notiz.txt']) {
+      await writeFile(path.join(a, f), 'x');
+    }
+    await writeFile(path.join(a, 'Wald', 'sources.json'), JSON.stringify({ 'Nebel_3840x2160.jpg': { title: 'Morgennebel', author: 'Ich' } }));
+    const { packs, motifs } = await scan(a);
+    assert.deepEqual(packs.map(p => p.name), ['Wald', 'Sammlung']);
+    assert.deepEqual(motifs.map(m => m.title), ['Moos', 'Morgennebel', '1']);
+    const nebel = motifs.find(m => m.title === 'Morgennebel');
+    assert.equal(nebel.files.length, 2);
+    assert.equal(nebel.author, 'Ich');
+    assert.equal(nebel.pack, 'wald');
+    assert.ok(!motifs.some(m => m.files.some(f => f.rel.includes('thumb') || f.rel.includes('versteckt'))));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('zip is readable and CRCs match', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'wpz-'));
+  try {
+    await writeFile(path.join(dir, 'a.bin'), Buffer.from('hallo welt'));
+    await writeFile(path.join(dir, 'b.bin'), Buffer.alloc(5000, 7));
+    const target = path.join(dir, 'out.zip');
+    await writeZip(target, [{ file: path.join(dir, 'a.bin'), name: 'Grün/a.bin' }, { file: path.join(dir, 'b.bin'), name: 'b.bin' }]);
+    const zip = await readFile(target);
+    const end = zip.length - 22;
+    assert.equal(zip.readUInt32LE(end), 0x06054b50);
+    assert.equal(zip.readUInt16LE(end + 10), 2);
+    let at = zip.readUInt32LE(end + 16);
+    const names = [];
+    for (let i = 0; i < 2; i++) {
+      assert.equal(zip.readUInt32LE(at), 0x02014b50);
+      const crc = zip.readUInt32LE(at + 16), size = zip.readUInt32LE(at + 24), n = zip.readUInt16LE(at + 28), local = zip.readUInt32LE(at + 42);
+      const name = zip.subarray(at + 46, at + 46 + n).toString();
+      const ln = zip.readUInt16LE(local + 26);
+      const data = zip.subarray(local + 30 + ln, local + 30 + ln + size);
+      assert.equal(crc32(data), crc);
+      names.push(name);
+      at += 46 + n;
+    }
+    assert.deepEqual(names, ['Grün/a.bin', 'b.bin']);
+    await assert.rejects(writeZip(path.join(dir, 'bad.zip'), [{ file: path.join(dir, 'a.bin'), name: '../a' }]));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('colour families', () => {
+  assert.equal(colorFamily([200, 40, 40]), 'rot');
+  assert.equal(colorFamily([30, 80, 200]), 'blau');
+  assert.equal(colorFamily([120, 120, 120]), 'neutral');
+  const px = Buffer.from([10, 10, 10, 10, 10, 10, 10, 10, 10, 230, 120, 20]);
+  assert.equal(colorFamily(palette(px).dominant), 'orange');
 });

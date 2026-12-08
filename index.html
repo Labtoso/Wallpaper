@@ -1,73 +1,128 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#111111">
-  <meta name="description" content="Wallpaper einzeln oder als Pack herunterladen. In voller Auflösung.">
-  <title>Wallpaper</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Wallpaper · Labtoso</title>
+  <meta name="description" content="Wallpaper für Desktop und Handy. In Originalauflösung oder passend zugeschnitten herunterladen.">
+  <meta name="theme-color" content="#0f0f0d">
+  <meta name="color-scheme" content="dark light">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="gallery.css">
-  <script src="download-formats.js" defer></script>
-  <script src="app.js" defer></script>
+  <link rel="preload" href="src/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="src/fonts/plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="manifest.json" as="fetch" crossorigin>
+  <link rel="stylesheet" href="src/style.css">
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('theme'); } catch (e) {}
+      var theme = saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+  <script type="module" src="src/app.js"></script>
 </head>
 <body>
-  <a class="skip" href="#sammlung">Zur Sammlung</a>
-  <header class="masthead wrap">
-    <a class="wordmark" href="./" aria-label="Wallpaper Startseite">wallpaper</a>
-    <nav aria-label="Hauptnavigation"><a href="#sammlung">Sammlung</a><a href="#quellen">Quellen</a></nav>
+  <a class="skip" href="#sheet">Zu den Bildern</a>
+
+  <header class="bar">
+    <a class="mark" href="./" aria-label="Labtoso Wallpaper, Startseite">
+      <span class="mark-a">Labtoso</span><span class="mark-b">Wallpaper</span>
+    </a>
+    <label class="search">
+      <span class="visually-hidden">Suchen</span>
+      <input id="q" type="search" placeholder="Suchen" autocomplete="off" spellcheck="false" enterkeyhint="search">
+      <kbd aria-hidden="true">/</kbd>
+    </label>
+    <button id="theme" class="theme" type="button" aria-label="Darstellung wechseln">
+      <span class="theme-dot" aria-hidden="true"></span>
+      <span class="theme-label"></span>
+    </button>
   </header>
-  <main class="wrap">
-    <section id="sammlung" class="collection" aria-labelledby="collection-title">
-      <div class="collection-heading">
-        <div><h1 id="collection-title">Alle Wallpaper</h1><span id="collection-count" class="muted"></span></div>
-        <a id="pack-download" class="download-link" download hidden>Alle herunterladen <span aria-hidden="true">↓</span></a>
+
+  <main>
+    <nav class="index" aria-label="Packs">
+      <ol id="packs" class="index-list"></ol>
+    </nav>
+
+    <div class="controls" id="controls">
+      <div class="controls-inner">
+        <div class="group" role="group" aria-label="Format">
+          <span class="label">Format</span>
+          <div class="seg" id="f-format">
+            <button type="button" data-v="all">Alle</button>
+            <button type="button" data-v="desktop">Desktop</button>
+            <button type="button" data-v="mobile">Handy</button>
+          </div>
+        </div>
+        <div class="group" role="group" aria-label="Farbe">
+          <span class="label">Farbe</span>
+          <div class="swatches" id="f-color"></div>
+        </div>
+        <div class="group" role="group" aria-label="Sortierung">
+          <span class="label">Sortierung</span>
+          <div class="seg" id="f-sort">
+            <button type="button" data-v="pack">Pack</button>
+            <button type="button" data-v="name">A–Z</button>
+            <button type="button" data-v="res">Pixel</button>
+            <button type="button" data-v="color">Farbe</button>
+          </div>
+        </div>
+        <div class="group group-end">
+          <button type="button" id="pack-zip" class="link-btn" hidden></button>
+          <output id="count" class="count" aria-live="polite"></output>
+        </div>
       </div>
-      <div class="toolbar">
-        <div id="filters" class="filters" role="group" aria-label="Kategorien"></div>
-        <button id="shuffle" class="text-button" title="Zufälliges Bild öffnen">Zufallsbild <span aria-hidden="true">↗</span></button>
-      </div>
-      <p id="result-status" class="sr-only" aria-live="polite"></p>
-      <div id="gallery" aria-busy="true"></div>
-      <div class="collection-end"><span id="visible-count"></span><a href="#sammlung">Nach oben ↑</a></div>
-    </section>
-    <section id="quellen" class="sources" aria-labelledby="sources-title">
-      <h2 id="sources-title">Quellen</h2>
-      <div><div id="source-links" class="source-links"></div><details><summary>Bildnachweise <span id="source-count"></span></summary><ul id="source-list"></ul></details></div>
-    </section>
-  </main>
-  <footer class="wrap"><a href="./">wallpaper</a><span>© <span id="copyright-year">2026</span> Labtoso</span></footer>
-  <dialog id="viewer" aria-labelledby="viewer-title">
-    <header class="viewer-top">
-      <div class="viewer-heading"><h2 id="viewer-title"></h2><span id="viewer-counter" class="muted"></span></div>
-      <div class="viewer-actions">
-        <button id="viewer-save" class="icon-button" aria-label="Bild merken" title="Merken"></button>
-        <button id="viewer-zoom" class="text-button" aria-pressed="false" title="Originalgröße anzeigen">100 %</button>
-        <a id="viewer-download" class="download-link" download aria-label="Bild herunterladen">Herunterladen <span aria-hidden="true">↓</span></a>
-        <button id="viewer-close" class="icon-button close-button" aria-label="Bildansicht schließen" title="Schließen (Esc)">×</button>
-      </div>
-    </header>
-    <div class="viewer-stage">
-      <button id="viewer-prev" class="viewer-arrow previous icon-button" aria-label="Vorheriges Bild" title="Vorheriges Bild (←)">‹</button>
-      <div id="viewer-canvas" class="viewer-canvas"><img id="viewer-image" alt="" draggable="false"><p id="viewer-message" role="status"></p></div>
-      <button id="viewer-next" class="viewer-arrow next icon-button" aria-label="Nächstes Bild" title="Nächstes Bild (→)">›</button>
     </div>
-    <div class="viewer-caption"><span id="viewer-size" class="muted"></span><div id="viewer-credit"></div></div>
-    <nav id="viewer-thumbs" class="viewer-thumbs" aria-label="Weitere Bilder"></nav>
+
+    <section id="sheet" class="sheet" aria-label="Bilder"></section>
+    <div id="empty" class="empty" hidden>
+      <p class="empty-big">Nichts gefunden</p>
+      <button type="button" class="link-btn" id="reset">Filter zurücksetzen</button>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <span>© <span id="year"></span> Labtoso</span>
+    <span id="stats"></span>
+    <span class="foot-keys" aria-hidden="true"><kbd>/</kbd> Suche <kbd>←</kbd><kbd>→</kbd> Blättern <kbd>D</kbd> Download <kbd>Esc</kbd> Schließen</span>
+  </footer>
+
+  <div id="cover" class="cover" aria-hidden="true"><img alt=""></div>
+
+  <dialog id="viewer" class="viewer" aria-labelledby="v-title">
+    <div class="stage" id="stage">
+      <div class="frame-wrap" id="frame-wrap">
+        <img id="v-img" alt="" decoding="async">
+        <div class="crop" id="crop" hidden>
+          <div class="crop-box" id="crop-box"><i></i><i></i><i></i><i></i><span id="crop-label"></span></div>
+        </div>
+      </div>
+      <button type="button" class="nav nav-prev" id="prev" aria-label="Vorheriges Bild">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <button type="button" class="nav nav-next" id="next" aria-label="Nächstes Bild">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </div>
+    <aside class="panel" id="panel">
+      <div class="panel-top">
+        <span id="v-index" class="mono-sm"></span>
+        <button type="button" class="close" id="close">Schließen <kbd>Esc</kbd></button>
+      </div>
+      <h2 id="v-title" class="v-title"></h2>
+      <button type="button" id="v-pack" class="v-pack link-btn"></button>
+      <dl id="v-specs" class="specs"></dl>
+      <div id="v-options"></div>
+    </aside>
   </dialog>
-  <dialog id="download-dialog" aria-labelledby="download-title">
-    <div class="download-dialog-heading"><h2 id="download-title">Wie herunterladen?</h2><button id="download-close" class="icon-button close-button" aria-label="Formatauswahl schließen">×</button></div>
-    <p id="download-description" class="muted"></p>
-    <fieldset class="download-options"><legend class="sr-only">Downloadformat</legend>
-      <label><input type="radio" name="download-format" value="original" checked><span><strong>Original</strong><small id="original-description">Volle Auflösung · unverändert</small></span></label>
-      <label><input type="radio" name="download-format" value="desktop"><span><strong>Desktop</strong><small>2560 × 1440 · 16:9</small></span><span class="format-outline desktop-outline" aria-hidden="true"></span></label>
-      <label><input type="radio" name="download-format" value="mobile"><span><strong>Mobil</strong><small>1080 × 1920 · 9:16</small></span><span class="format-outline mobile-outline" aria-hidden="true"></span></label>
-    </fieldset>
-    <p id="download-note" class="download-note muted">Die Originaldatei bleibt unverändert.</p>
-    <p id="download-progress" role="status" aria-live="polite"></p>
-    <div class="download-dialog-actions"><button id="download-cancel" class="text-button">Abbrechen</button><button id="download-confirm" class="download-link">Herunterladen ↓</button></div>
+
+  <dialog id="pack-dialog" class="pack-dialog" aria-labelledby="pd-title">
+    <form method="dialog" class="pd-head">
+      <h2 id="pd-title"></h2>
+      <button class="close" value="close">Schließen <kbd>Esc</kbd></button>
+    </form>
+    <div id="pd-options"></div>
   </dialog>
-  <noscript><p class="wrap">Zum Anzeigen der Sammlung bitte JavaScript aktivieren.</p></noscript>
 </body>
 </html>

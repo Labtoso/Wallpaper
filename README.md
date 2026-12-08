@@ -1,25 +1,28 @@
-# Wallpaper
+# Wallpaper v2
 
-Dunkle Wallpaper-Galerie mit Kategorien aus Ordnern, Einzel- und Pack-Downloads, Merkliste und Bildansicht mit Zoom.
-
-## Lokal starten
-
-Node.js 22 oder neuer, keine zusätzlichen Pakete nötig.
-
-```sh
-node preview.mjs
-```
-
-Unter `http://127.0.0.1:4173` öffnen. Neue Ordner und Bilder werden während der Vorschau automatisch erkannt; die geöffnete Seite aktualisiert die Sammlung innerhalb von etwa acht Sekunden.
+Wallpaper-Galerie für Desktop und Handy. Jedes Bild und jedes Pack in `assets/` erscheint automatisch auf der Seite, ohne Code anzufassen.
 
 ## Bilder und Packs hinzufügen
+
+```text
+assets/
+  Minecraft Cozy Scenes/          ← Ordner = Pack
+    beach_3840x2160.png           ← Desktop-Variante
+    beach_1140x2560.png           ← Handy-Variante, wird mit der oberen zu einem Motiv zusammengefasst
+  Nebel.jpg                       ← Bilder direkt in assets landen im Pack „Sammlung“
+```
+
+- Jeder direkte Unterordner von `assets` ist ein Pack. Unterordner darin gehören zum selben Pack.
+- Dateien, die sich nur durch eine Größen- oder Geräteangabe am Ende unterscheiden (`_3840x2160`, `_9x16`, `-mobile`, `-desktop`, `_4k`, `-hoch`, `-quer` …), werden zu einem Motiv mit mehreren Dateien zusammengefasst.
+- Unterstützt: JPG, PNG, WebP, AVIF, GIF, TIFF. Versteckte Dateien und Ordner (mit Punkt am Anfang) werden ignoriert.
+- Nach dem Push auf `main` baut GitHub Actions die Seite neu: Vorschaubilder, Farben, Seitenverhältnisse und ZIP-Packs werden automatisch erzeugt.
 
 ### Mit dem portablen Windows-Programm
 
 1. **Wallpaper Upload.bat** direkt in diesem Projektordner doppelklicken. Der Starter und der Unterordner uploader gehören zusammen; eine Installation ist nicht nötig. Die vorhandene EXE bleibt als zusätzlicher Starter verwendbar.
 2. Einen Packnamen eingeben oder ein vorhandenes Pack auswählen.
 3. Bilder, einen ganzen Ordner oder Dateien per Drag-and-drop hinzufügen.
-4. **Hochladen** drücken. Das Programm kopiert die Originale nach assets, erstellt einen Commit als Labtoso und pusht zu diesem Repo. GitHub Pages baut daraus automatisch Kategorien und ZIP-Packs.
+4. **Hochladen** drücken. Das Programm kopiert die Originale nach assets, erstellt einen Commit als Labtoso und pusht zu diesem Repo. GitHub Pages baut daraus automatisch die Seite neu.
 
 Das Fenster nutzt durchgehend Darkmode: links Pack und Projekt, rechts eine Bilderliste mit Vorschauen, unten Upload-Status und Hauptaktion. Die ausführlichen Details sind einklappbar. Dateien lassen sich einzeln aus der Auswahl entfernen; dabei werden keine Originaldateien gelöscht.
 
@@ -35,60 +38,58 @@ Quellcode und wiederholbarer Windows-Build liegen in uploader. Optional neu baue
 powershell -NoProfile -ExecutionPolicy Bypass -File .\uploader\Build-Upload.ps1
 ```
 
-### Direkt im Dateisystem
+### Titel, Urheber und Lizenz (optional)
 
-```text
-assets/
-  Wald/
-    Nebel.jpg
-    Lichtung.png
-  Minimal/
-    Dunkel.webp
-```
-
-Jeder direkte Unterordner von assets erscheint mit seinem Namen als Kategorie und als herunterladbares ZIP-Pack. Unterordner innerhalb eines Packs bleiben beim ZIP-Download erhalten. Bilder direkt in assets gehören zur Sammlung. Leere Ordner werden lokal ebenfalls angezeigt; auf GitHub für leere Ordner gegebenenfalls eine .gitkeep-Datei hinzufügen.
-
-Unterstützt: JPG, JPEG, PNG, WebP, GIF, AVIF und SVG. Die Bildtitel werden aus den Dateinamen übernommen. Passende *-thumb-Dateien werden nur als Vorschauen genutzt, wenn die gleichnamige *-full-Datei vorhanden ist; im ZIP landen nur Originale.
-
-## Quellen und Bildtitel
-
-Optional eine sources.json im jeweiligen Pack ablegen:
+Eine `sources.json` im Pack-Ordner (oder direkt in `assets/`) überschreibt die automatisch erzeugten Angaben:
 
 ```json
 {
-  "Nebel.jpg": {
-    "title": "Morgen im Wald",
+  "beach_3840x2160.png": {
+    "title": "Strand am Abend",
     "author": "Name",
     "url": "https://example.com/original",
     "license": "Lizenzname",
-    "licenseUrl": "https://example.com/lizenz"
+    "licenseUrl": "https://example.com/lizenz",
+    "tags": ["sonnenuntergang", "wasser"]
   }
 }
 ```
 
-Für verschachtelte Bilder kann der Schlüssel auch Unterordner/Bild.jpg lauten. Fehlende Angaben werden nicht erfunden. Für die ursprüngliche Sammlung stehen Urheber und Originalquellen in photos.json.
+Ohne Angabe wird der Titel aus dem Dateinamen gebildet (Wörter wie „wallpaper“ und der Packname fallen weg).
 
-## Bedienung
+## Funktionen
 
-- Bild anklicken: große Bildansicht.
-- Dort auf das Bild klicken: 100-%-Zoom, nochmals klicken: einpassen. Lupe mit Plus/Minus; vergrößerte Bilder lassen sich verschieben.
-- Pfeile oder Pfeiltasten: voriges/nächstes Bild. Auf Mobilgeräten auch wischen.
-- Vorschaustreifen: direkt zu einem Bild wechseln. Esc schließt die Bildansicht.
-- Vor jedem Download erscheint die Auswahl Original, Desktop (2560×1440) oder Mobil (1080×1920). Originale bleiben unverändert; Desktop und Mobil werden als mittiger JPEG-Ausschnitt erzeugt. Die Auswahl gilt für einzelne Bilder und ganze ZIP-Packs.
-- Merkliste bleibt ausschließlich in diesem Browser gespeichert.
-- Copyright: © aktuelles Jahr Labtoso; die Jahreszahl aktualisiert sich automatisch.
+- Pack-Index als große Typo-Liste, beim Überfahren erscheint ein Vorschaubild.
+- Filter nach Format (Desktop, Handy), Farbe und Sortierung (Pack, A–Z, Pixel, Farbe). Filter und Suche stehen in der URL und lassen sich teilen.
+- Suche über Titel, Pack, Farbe, Auflösung, Urheber und Tags. Taste `/` springt in die Suche.
+- Bildansicht mit Vorschau in hoher Auflösung, Pfeiltasten oder Wischen zum Blättern, `Esc` schließt.
+- Download mit Optionen: Datei-Variante, Größe (Original, eigener Bildschirm, 4K, QHD, Full HD, Ultrawide, Android, iPhone, Tablet oder eigene Maße), Füllen mit verschiebbarem Ausschnitt oder Einpassen, Format (Original, JPG, PNG, WebP). Taste `D` lädt herunter.
+- Ganze Packs als ZIP in Originalqualität oder im Browser in gewünschter Größe und Format erzeugt.
+- Darkmode („Dunkelkammer“) und heller Modus („Lichttisch“), folgt standardmäßig der Systemeinstellung.
 
-## GitHub Pages
+## Lokal starten
+
+Node.js 20 oder neuer.
 
 ```sh
-node --test tests/catalog.test.mjs tests/downloads.test.mjs
-node build.mjs
+npm install
+npm run dev     # baut, startet http://127.0.0.1:4173 und baut bei Änderungen in assets/ neu
+npm test
+npm run build   # erzeugt dist/
 ```
 
-Der Build erzeugt dist mit Bildkatalog und ZIP-Packs. Der vorhandene GitHub-Pages-Workflow führt Tests und Build nach jedem Push auf main aus und veröffentlicht ausschließlich dist. Es muss kein Katalog von Hand gepflegt werden. Neue Dateien für die Online-Seite einfach unter assets committen und pushen.
+## Aufbau
 
-Keine zusätzlichen Pakete, externen Skripte oder Schriftarten. ZIP-Packs enthalten Originale ohne Qualitätsverlust; maximale Packgröße derzeit 4 GB.
+| Pfad | Inhalt |
+| --- | --- |
+| `index.html`, `src/` | Seite, Styles, Logik, Schriften |
+| `scripts/catalog.mjs` | Erkennt Packs, Motive und Varianten in `assets/` |
+| `scripts/build.mjs` | Vorschaubilder (sharp), Farben, ZIP-Packs, `manifest.json` → `dist/` |
+| `scripts/dev.mjs` | Lokale Vorschau mit automatischem Neubau |
+| `uploader/` | Windows-Upload-Programm |
+
+Schriften: Archivo und IBM Plex Mono, beide unter SIL Open Font License (Lizenztexte in `src/fonts/`).
 
 ## Bildrechte
 
-Die ursprünglichen Fotografien stammen von Unsplash, bezogen über Lorem Picsum. Quellen stehen pro Bild sowie unter Quellen auf der Website. Es gilt die [Unsplash-Lizenz](https://unsplash.com/license); die Rechte an den Fotos verbleiben bei ihren Urhebern. Für eigene Packs passende Quellen- und Lizenzangaben ergänzen.
+Die Fotografien im Pack „Sammlung“ stammen von Unsplash, bezogen über Lorem Picsum. Urheber und Originalquellen stehen in `assets/sources.json` und in der Bildansicht. Es gilt die [Unsplash-Lizenz](https://unsplash.com/license).
