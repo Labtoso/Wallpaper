@@ -284,8 +284,8 @@ function optionsPanel({ motif, variant, pack, onChange, onGo, onPack }) {
 
     const pickAspect = id => {
       opts.size = id; opts.focus = { x: 0.5, y: 0.5 }; opts.zoom = 1;
-      const tt = targetSize(opts);
-      onChange(motif && tt ? { variant: bestVariant(motif.variants, tt) } : {});
+      // keep the file the person is looking at: a phone crop can be cut from the wide picture
+      onChange({});
     };
     parts.push(h('div', { class: 'opt' }, h('span', { class: 'label' }, 'Format'),
       h('div', { class: 'opt-seg' }, ASPECTS.map(a => h('button', {
@@ -391,7 +391,7 @@ function openViewer(slug, fromEl, { push = true } = {}) {
 function showMotif(m, variant, dir = 0) {
   const same = view.motif === m;
   view.motif = m;
-  view.variant = variant || bestVariant(m.variants, targetSize(opts));
+  view.variant = variant || (same ? view.variant : shown(m));
   if (!same) { opts.focus = { x: 0.5, y: 0.5 }; opts.zoom = 1; }
   const v = view.variant;
   const all = viewList();
