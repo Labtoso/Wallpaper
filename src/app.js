@@ -198,8 +198,11 @@ function renderControls() {
       if (!b) return;
       state[key] = b.dataset.v === state[key] && key === 'color' ? 'all' : b.dataset.v;
       update();
+      if (key === 'color' && colorsOpen) setTimeout(() => toggleColors(false), 220);
     });
   }
+  $('#color-toggle').addEventListener('click', () => toggleColors(!colorsOpen));
+  $('#hero-zip').addEventListener('click', () => openPackDialog(data.packs.find(p => p.slug === state.pack)));
   $('#f-sort-m').addEventListener('change', e => { state.sort = e.target.value; update(); });
   const q = $('#q');
   q.value = state.q;
@@ -213,7 +216,25 @@ function renderControls() {
   $('#pack-zip').addEventListener('click', () => openPackDialog(data.packs.find(p => p.slug === state.pack)));
 }
 
+// Phone: the colour dots fold out of one button under the filter row.
+let colorsOpen = false;
+function toggleColors(open) {
+  colorsOpen = open;
+  const sw = $('#f-color');
+  $('#color-toggle').setAttribute('aria-expanded', String(open));
+  $('#controls').classList.toggle('colors-open', open);
+  if (open) {
+    gsap.fromTo(sw, { height: 0, autoAlpha: 0 }, { height: 'auto', autoAlpha: 1, duration: 0.5, ease: 'expo.out' });
+    gsap.fromTo(sw.children, { autoAlpha: 0, y: -6 }, { autoAlpha: 1, y: 0, duration: 0.5, ease: 'expo.out', stagger: 0.025 });
+  } else {
+    gsap.to(sw, { height: 0, autoAlpha: 0, duration: 0.3, ease: 'power2.in', onComplete: () => gsap.set(sw, { clearProps: 'height,opacity,visibility' }) });
+  }
+}
+
 function syncControls() {
+  const dot = $('#color-toggle .ct-dot');
+  dot.style.background = state.color === 'all' ? '' : FAMILIES[state.color]?.c || '';
+  $('#color-toggle').classList.toggle('on', state.color !== 'all');
   for (const [id, key] of [['#f-format', 'format'], ['#f-color', 'color'], ['#f-sort', 'sort']]) {
     $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === state[key])));
   }
@@ -222,6 +243,9 @@ function syncControls() {
   const zipBtn = $('#pack-zip');
   zipBtn.hidden = !pack;
   if (pack) zipBtn.textContent = `Pack laden · ${bytes(pack.zipBytes)}`;
+  const heroZip = $('#hero-zip');
+  heroZip.hidden = !pack;
+  if (pack) heroZip.textContent = `ZIP · ${bytes(pack.zipBytes)}`;
   const countEl = $('#count');
   const total = data.motifs.length;
   const from = { v: countEl._v ?? list.length };
@@ -846,7 +870,7 @@ if (!reduced.matches) {
   });
 }
 const totalFiles = data.motifs.reduce((n, m) => n + m.variants.length, 0);
-$('#stats').textContent = `${data.packs.length} Packs · ${data.motifs.length} Motive · ${totalFiles} Dateien`;
+$('#stats').innerHTML = `<span class="st-x">${data.packs.length} Packs · </span>${data.motifs.length} Motive<span class="st-x"> · ${totalFiles} Dateien</span>`;
 deckApi = intro({
   hero: $('#hero'), deck: $('#deck'), counter: $('#hero-count'), shuffleButton: $('#shuffle'),
   motifs: state.pack ? data.motifs.filter(m => m.pack === state.pack) : data.motifs,
