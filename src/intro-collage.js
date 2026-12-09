@@ -301,7 +301,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     running = false;
   }
 
-  shuffleButton.addEventListener('click', () => { pending = { mode: 'gather' }; run(); });
+  shuffleButton?.addEventListener('click', () => { pending = { mode: 'gather' }; run(); });
   pending = { mode: 'gather' };
   run();
   // scroll: the collage tips back into depth as you leave it
