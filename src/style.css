@@ -565,3 +565,54 @@ dialog::backdrop { background: transparent; }
 .feature-kicker { font: 500 11px/1 var(--mono); text-transform: uppercase; letter-spacing: .1em; color: rgb(255 255 255 / .8); }
 .feature-title { font: 800 clamp(2rem, 5vw, 4rem)/1 var(--hand); }
 .feature-sub { font-size: 12px; color: rgb(255 255 255 / .8); }
+
+/* ---------- Start animations: Laufband, Bühne, Kachel-Flip, Tiefenflug ---------- */
+[data-intro='stage'] .deck, [data-intro='flip'] .deck, [data-intro='depth'] .deck { -webkit-mask-image: none; mask-image: none; }
+.mq { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--gap); padding: 4px 0; }
+.mq-row { flex: 1; min-height: 0; overflow: hidden; }
+.mq-track { display: flex; gap: var(--gap); height: 100%; width: max-content; will-change: transform; }
+.mq-tile { position: relative; height: 100%; aspect-ratio: var(--ar); padding: 0; border-radius: var(--r); overflow: hidden; background: var(--c, var(--bg-2)); flex: none; }
+.mq-tile img { width: 100%; height: 100%; object-fit: cover; transition: transform .9s var(--ease), filter .5s; }
+.mq-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 24px 12px 9px; text-align: left; font: 700 1rem/1.2 var(--hand); color: #fff; background: linear-gradient(transparent, rgb(0 0 0 / .55)); opacity: 0; transform: translateY(8px); transition: opacity .3s, transform .5s var(--ease); }
+@media (hover: hover) {
+  .mq-tile:hover img { transform: scale(1.06); }
+  .mq-tile:hover .mq-cap { opacity: 1; transform: none; }
+  .mq-row:hover .mq-tile:not(:hover) img { filter: brightness(.55) saturate(.8); }
+}
+
+.st { position: absolute; inset: 0 var(--pad) 0; border-radius: var(--r); overflow: hidden; cursor: pointer; background: var(--bg-2); }
+.st-layers, .st-layer { position: absolute; inset: 0; }
+.st-layer { background: var(--c); overflow: hidden; }
+.st-layer img { width: 100%; height: 100%; object-fit: cover; transform: scale(calc(1 + var(--sp, 0) * .08)); will-change: transform; }
+.st-shade { position: absolute; inset: 0; background: linear-gradient(transparent 50%, rgb(0 0 0 / .6)); pointer-events: none; }
+.st-cap { position: absolute; left: clamp(16px, 3vw, 40px); bottom: clamp(56px, 7vw, 96px); right: 40%; display: flex; flex-direction: column; gap: 6px; color: #fff; pointer-events: none; }
+.st-no { font-size: 12px; opacity: .8; }
+.st-title { display: block; overflow: hidden; font: 800 clamp(2rem, 6vw, 5rem)/1 var(--hand); padding-bottom: .08em; }
+.st-title > span { display: inline-block; }
+.st-pack { font-size: 15px; opacity: .85; }
+.st-line { position: absolute; left: clamp(16px, 3vw, 40px); right: clamp(16px, 3vw, 40px); bottom: clamp(30px, 4vw, 52px); height: 2px; background: rgb(255 255 255 / .25); }
+.st-line i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.st-thumbs { position: absolute; right: clamp(16px, 3vw, 40px); bottom: clamp(44px, 5.5vw, 72px); display: flex; gap: 8px; }
+.st-thumb { width: clamp(48px, 6vw, 88px); aspect-ratio: 16 / 10; padding: 0; border-radius: calc(var(--r) * .6 + 1px); overflow: hidden; background: var(--c); outline: 1px solid rgb(255 255 255 / .35); transition: transform .4s var(--ease), outline-color .3s; }
+.st-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.st-thumb:hover { transform: translateY(-4px); outline-color: #fff; }
+@media (max-width: 700px) {
+  .st-cap { right: var(--pad); bottom: 96px; }
+  .st-thumbs { left: clamp(16px, 3vw, 40px); right: auto; bottom: 46px; }
+  .st-thumb { width: 54px; }
+}
+
+.fl { position: absolute; inset: 0 var(--pad); display: grid; gap: 8px; perspective: 1200px; will-change: transform; }
+.fl-tile { position: relative; padding: 0; min-width: 0; min-height: 0; background: none; }
+.fl-in { position: absolute; inset: 0; display: block; border-radius: var(--r); overflow: hidden; background: var(--c, var(--bg-2)); backface-visibility: hidden; transform-style: preserve-3d; }
+.fl-in img { width: 100%; height: 100%; object-fit: cover; transition: transform .8s var(--ease), filter .4s; }
+@media (hover: hover) {
+  .fl-tile:hover img { transform: scale(1.07); }
+  .fl:has(.fl-tile:hover) .fl-tile:not(:hover) img { filter: brightness(.5) saturate(.75); }
+}
+
+.dp { position: absolute; inset: 0; perspective: 900px; overflow: hidden; }
+.dp-room { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform-style: preserve-3d; }
+.dp-card { position: absolute; left: 0; top: 0; padding: 0; border-radius: var(--r); overflow: hidden; background: var(--c, var(--bg-2)); box-shadow: 0 20px 50px -24px rgb(0 0 0 / .7); will-change: transform, opacity; }
+.dp-card img { width: 100%; height: 100%; object-fit: cover; }
+.dp-card:hover { outline: 2px solid var(--accent); outline-offset: 2px; }

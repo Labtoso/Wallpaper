@@ -73,6 +73,10 @@ export const SCHEMA = [
       ['wall', 'Raster-Wand', 'Spalten rücken im Takt weiter, Pack-Wechsel als Klapp-Welle'],
       ['ring', '3D-Karussell', 'Bilder drehen sich im Ring, werfen und aufklappen'],
       ['collage', 'Collage', 'Stapel wird zur schwebenden Collage ausgeteilt'],
+      ['marquee', 'Laufband', 'Bildreihen laufen endlos gegeneinander'],
+      ['stage', 'Bühne', 'Ein Motiv groß mit Kamerafahrt, sanfte Überblendung'],
+      ['flip', 'Kachel-Flip', 'Mosaik, dessen Kacheln nacheinander umklappen'],
+      ['depth', 'Tiefenflug', 'Bilder schweben aus der Tiefe auf dich zu'],
       ['none', 'Ohne', 'Direkt zu Ordnern und Bildern'],
     ] },
     { key: 'intro.speed', type: 'range', label: 'Tempo der Animation', default: 1, min: 0.5, max: 2, step: 0.1, unit: '×' },
@@ -241,6 +245,10 @@ export function summarize(changes) {
       case 'images-add': return `${n} zu „${c.pack}“ hinzugefügt`;
       case 'images-remove': return `${n} aus „${c.pack}“ entfernt`;
       case 'pack-remove': return `Pack „${c.pack}“ gelöscht`;
+      case 'pack-hide': return `Pack „${c.pack}“ ausgeblendet`;
+      case 'pack-show': return `Pack „${c.pack}“ wieder eingeblendet`;
+      case 'images-hide': return `${n} in „${c.pack}“ ausgeblendet`;
+      case 'images-show': return `${n} in „${c.pack}“ wieder eingeblendet`;
       case 'pack-rename': return `Pack „${c.from}“ in „${c.to}“ umbenannt`;
       case 'pack-edit': return `Pack „${c.pack}“ bearbeitet${c.keys?.length ? ` (${c.keys.join(', ')})` : ''}`;
       case 'category-add': return `Ordner „${c.name}“ angelegt`;

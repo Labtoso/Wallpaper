@@ -113,9 +113,19 @@ async function mapLimit(items, limit, fn) {
 
 export async function build({ out = path.join(root, 'dist'), log = console.log } = {}) {
   const started = Date.now();
-  const { packs, motifs } = await scan(assetsDir);
+  const scanned = await scan(assetsDir);
   const content = normalizeContent(await readFile(path.join(root, CONTENT_FILE), 'utf8').then(JSON.parse, () => null));
   const settings = resolveSettings(content.settings);
+  // Hidden in the admin panel: whole packs, or single files of a pack. They stay
+  // in the repository but are left out of the site, its pages, counts and ZIPs.
+  const shownFile = f => {
+    const meta = content.packs[f.pack] || {};
+    if (meta.hidden) return false;
+    const inPack = f.pack ? f.rel.slice(f.pack.length + 1) : f.rel;
+    return !(Array.isArray(meta.hiddenFiles) && meta.hiddenFiles.includes(inPack));
+  };
+  const motifs = scanned.motifs.map(m => ({ ...m, files: m.files.filter(shownFile) })).filter(m => m.files.length);
+  const packs = scanned.packs.filter(p => motifs.some(m => m.pack === p.slug));
   const files = motifs.flatMap(m => m.files);
   const derived = await mapLimit(files, 3, derive);
   const metaOf = new Map(files.map((f, i) => [f, derived[i]]));
@@ -157,7 +167,7 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
       description: String(meta.description || ''), credits: Array.isArray(meta.credits) ? meta.credits.filter(c => c && c.name).map(c => ({ name: String(c.name), role: String(c.role || ''), url: webUrl(c.url), note: String(c.note || '') })) : [],
       license: meta.license || '', licenseUrl: webUrl(meta.licenseUrl), source: meta.source || '',
       layout: meta.layout || '', header: meta.header || '', captions: meta.captions || '', accent: /^#[0-9a-f]{6}$/i.test(meta.accent || '') ? meta.accent : '',
-      hidden: Boolean(meta.hidden), added: meta.added || '', order: Number(meta.order) || 0, tags: Array.isArray(meta.tags) ? meta.tags : [],
+      hidden: Boolean(meta.unlisted), added: meta.added || '', order: Number(meta.order) || 0, tags: Array.isArray(meta.tags) ? meta.tags : [],
     });
   }
   packOut.sort((a, b) => a.order - b.order);
