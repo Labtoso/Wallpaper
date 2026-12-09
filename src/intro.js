@@ -118,7 +118,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     return tl.then();
   }
 
-  // flap: every visible tile snaps shut and springs open on a new motif, in a diagonal wave
+  // wipe: every visible tile wipes up and out, the new motif wipes in from below, in a diagonal wave
   function flap() {
     queue = [];
     const tiles = cols.flatMap(c => c.tiles);
@@ -126,14 +126,14 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     hidden.forEach(t => paint(t, next()));
     if (reduced.matches) { vis.forEach(t => paint(t, next())); return Promise.resolve(); }
     const tl = gsap.timeline();
-    const diag = t => (t.col.x / W) * 0.55 + (t.y / H) * 0.35;
+    const diag = t => (t.col.x / W) * 0.4 + (t.y / H) * 0.25;
     vis.forEach(t => {
       const m = next();
       const at = diag(t);
-      tl.to(t.inner, { scaleY: 0, duration: 0.18, ease: 'power2.in' }, at)
-        .add(() => paint(t, m), at + 0.18)
-        .fromTo(t.inner, { scaleY: 0 }, { scaleY: 1, duration: 0.75, ease: 'back.out(2.2)' }, at + 0.18)
-        .fromTo(t.img, { scale: 1.35 }, { scale: 1, duration: 0.9, ease: 'expo.out' }, at + 0.18);
+      tl.to(t.inner, { clipPath: 'inset(0% 0% 100% 0% round 2px)', duration: 0.38, ease: 'power3.in' }, at)
+        .add(() => paint(t, m), at + 0.38)
+        .fromTo(t.inner, { clipPath: 'inset(100% 0% 0% 0% round 2px)' }, { clipPath: 'inset(0% 0% 0% 0% round 2px)', duration: 0.9, ease: 'expo.out' }, at + 0.38)
+        .fromTo(t.img, { scale: 1.25, yPercent: 8 }, { scale: 1, yPercent: 0, duration: 1.2, ease: 'expo.out' }, at + 0.38);
     });
     countUp(tl, 0);
     return tl.then();

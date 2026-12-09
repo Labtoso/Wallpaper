@@ -171,7 +171,7 @@ function moveSquiggle(draw = true) {
   if (draw) {
     gsap.to(sq, { x, width: w, duration: 0.7 });
     gsap.fromTo(sq.querySelector('path'), { strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: 0.8, ease: 'power2.out', delay: 0.15 });
-    gsap.fromTo(active, { scale: 0.93 }, { scale: 1, duration: 0.9, ease: 'elastic.out(1, 0.4)' });
+    gsap.fromTo(active, { scale: 0.96 }, { scale: 1, duration: 0.7, ease: 'expo.out' });
   } else gsap.set(sq, { x, width: w });
   active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
 }
@@ -190,7 +190,7 @@ function setPack(slug) {
 function renderControls() {
   const fams = Object.keys(FAMILIES).filter(f => data.motifs.some(m => m.variants.some(v => v.family === f)));
   $('#f-color').replaceChildren(
-    h('button', { type: 'button', class: 'swatch swatch-all', 'data-v': 'all', 'aria-label': 'Alle Farben' }, 'Alle'),
+    h('button', { type: 'button', class: 'swatch swatch-all', 'data-v': 'all', 'aria-label': 'Alle Farben', title: 'Alle Farben' }),
     ...fams.map(f => h('button', { type: 'button', class: 'swatch', 'data-v': f, '--c': FAMILIES[f].c, title: FAMILIES[f].label, 'aria-label': FAMILIES[f].label })));
   for (const [id, key] of [['#f-format', 'format'], ['#f-color', 'color'], ['#f-sort', 'sort']]) {
     $(id).addEventListener('click', e => {
@@ -200,6 +200,7 @@ function renderControls() {
       update();
     });
   }
+  $('#f-sort-m').addEventListener('change', e => { state.sort = e.target.value; update(); });
   const q = $('#q');
   q.value = state.q;
   let t;
@@ -216,6 +217,7 @@ function syncControls() {
   for (const [id, key] of [['#f-format', 'format'], ['#f-color', 'color'], ['#f-sort', 'sort']]) {
     $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === state[key])));
   }
+  $('#f-sort-m').value = state.sort;
   const pack = data.packs.find(p => p.slug === state.pack);
   const zipBtn = $('#pack-zip');
   zipBtn.hidden = !pack;
@@ -290,6 +292,7 @@ function frameFor(m) {
   }
   const v = shown(m);
   el.style.setProperty('--ar', (v.width / v.height).toFixed(4));
+  el.classList.toggle('tall', v.width < v.height);
   el.style.setProperty('--c', v.average);
   const img = el.querySelector('img');
   if (img.getAttribute('src') !== v.thumb) {
@@ -323,7 +326,7 @@ function update({ animate = true } = {}) {
     onComplete: () => { sheet.style.minHeight = ''; ScrollTrigger.refresh(); },
     onEnter: els => {
       els.forEach(el => { el._shown = true; io.unobserve(el); develop(el, 0.2); });
-      return gsap.fromTo(els, { autoAlpha: 0, scale: 0.8, y: 30 }, { autoAlpha: 1, scale: 1, y: 0, duration: 0.8, ease: 'back.out(1.4)', delay: 0.2, stagger: 0.03 });
+      return gsap.fromTo(els, { autoAlpha: 0, scale: 0.94, y: 18 }, { autoAlpha: 1, scale: 1, y: 0, duration: 0.9, ease: 'expo.out', delay: 0.15, stagger: 0.03 });
     },
   });
   if (!list.length) gsap.from('#empty > *', { autoAlpha: 0, y: 24, stagger: 0.08 });
@@ -432,7 +435,7 @@ async function runBusy(button, hint, job) {
   catch (error) { hint.textContent = error.message || 'Download fehlgeschlagen.'; hint.classList.add('err'); }
   finally {
     button.classList.remove('busy'); button.disabled = false;
-    gsap.fromTo(button, { scale: 0.96 }, { scale: 1, duration: 0.9, ease: 'elastic.out(1, 0.4)' });
+    gsap.fromTo(button, { scale: 0.97 }, { scale: 1, duration: 0.6, ease: 'expo.out' });
   }
 }
 
@@ -835,19 +838,12 @@ try {
 renderTabs();
 renderControls();
 update({ animate: false });
-// Scroll: the collage tips back into depth as you leave it, and the
-// contact sheet leans with the scroll speed.
+// Scroll: the hero bar fades out as you leave the wall.
 if (!reduced.matches) {
   gsap.to('.hero-bar', {
     yPercent: -40, autoAlpha: 0, ease: 'none',
     scrollTrigger: { trigger: '#hero', start: '35% top', end: 'bottom top', scrub: 0.6 },
   });
-  const skew = gsap.quickTo('#sheet', 'skewY', { duration: 0.6, ease: 'power3' });
-  ScrollTrigger.create({
-    trigger: '#sheet', start: 'top bottom', end: 'bottom top',
-    onUpdate: self => skew(gsap.utils.clamp(-3.5, 3.5, self.getVelocity() / -450)),
-  });
-  ScrollTrigger.addEventListener('scrollEnd', () => skew(0));
 }
 const totalFiles = data.motifs.reduce((n, m) => n + m.variants.length, 0);
 $('#stats').textContent = `${data.packs.length} Packs · ${data.motifs.length} Motive · ${totalFiles} Dateien`;
