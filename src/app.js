@@ -1135,10 +1135,12 @@ if (ok) {
 }
 
 async function startIntro() {
-  const mod = await import(`./intro-${S.intro.style}.js`);
-  deckApi = mod.intro({
+  let mod;
+  try { mod = await import(`./intro-${S.intro.style}.js`); }
+  catch (error) { $('#hero').hidden = true; throw error; }
+  try { deckApi = mod.intro({
     hero: $('#hero'), deck: $('#deck'), counter: $('#hero-count'), shuffleButton: $('#shuffle'),
     motifs: state.pack ? data.motifs.filter(m => m.pack === state.pack) : scope,
     reduced, onOpen: (slug, el) => openViewer(slug, el), speed: S.intro.speed,
-  });
+  }); } catch (error) { $('#hero').hidden = true; throw error; }  // never leave an empty hero
 }

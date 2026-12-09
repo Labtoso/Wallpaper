@@ -203,7 +203,9 @@ function packs() {
     p.motifs = [...groups.values()].map(g => {
       const known = g.files.map(f => thumbs.get(f.path)).find(Boolean);
       const fresh = g.files.find(f => f.url);
-      return { ...g, title: g.title || known?.title || humanTitle(baseName(g.files[0].name), p.name), thumb: fresh?.url || known?.thumb || '', staged: Boolean(fresh) };
+      const inPack = g.files.map(f => (p.folder ? f.rel.slice(p.folder.length + 1) : f.rel));
+      const hidden = Boolean(p.meta.hiddenFiles?.length) && inPack.every(k => p.meta.hiddenFiles.includes(k));
+      return { ...g, hidden, title: g.title || known?.title || humanTitle(baseName(g.files[0].name), p.name), thumb: fresh?.url || known?.thumb || '', staged: Boolean(fresh) };
     });
     p.bytes = p.files.reduce((n, f) => n + (f.size || 0), 0);
   }
@@ -417,7 +419,7 @@ async function loadRuns(card, poll = false) {
 function startUpload(mode, folder = null) {
   upload = {
     mode, folder: folder ?? (mode === 'single' ? '' : null), items: [], scheme: '{name}', titleScheme: '', digits: 2,
-    meta: { title: '', category: '', description: '', credits: [], source: '', license: '', licenseUrl: '', layout: '', header: '', captions: '', accent: '', hidden: false, tags: [] },
+    meta: { title: '', category: '', description: '', credits: [], source: '', license: '', licenseUrl: '', layout: '', header: '', captions: '', accent: '', unlisted: false, tags: [] },
     name: '', featured: false, cover: null,
   };
   go('upload');
@@ -655,7 +657,8 @@ function packFields(meta, onChange, { isNew = false, u = null, slug = '' } = {})
       field('Bildtitel', select(PACK_FIELDS.captions, meta.captions || '', set('captions', 'Bildtitel'))),
       field('Eigene Akzentfarbe', colorField(meta.accent || '', set('accent', 'Akzentfarbe'), true))),
     h('div', { class: 'toggles' },
-      toggle(meta.hidden, set('hidden', 'Sichtbarkeit'), 'Nicht gelistet: nur per Link erreichbar'),
+      isNew ? null : toggle(meta.hidden, v => { meta.hidden = v; onChange('hidden', 'Sichtbarkeit'); }, 'Ausgeblendet: auf der Seite komplett unsichtbar'),
+      toggle(meta.unlisted, set('unlisted', 'Sichtbarkeit'), 'Nicht gelistet: nur per Link erreichbar'),
       u ? toggle(u.featured, v => { u.featured = v; }, 'Auf der Startseite hervorheben')
         : toggle(getPath(draft.settings, 'home.featured') === slug, v => { setPath(draft.settings, 'home.featured', v ? slug : ''); log.settings.add('Hervorgehobenes Pack'); renderBar(); }, 'Auf der Startseite hervorheben')));
 }
@@ -669,7 +672,8 @@ function viewPacks(main) {
   if (!current) {
     main.append(h('div', { class: 'pack-list' }, list.map(p => h('button', { type: 'button', class: 'pl', onclick: () => { packFocus = p.folder; render(); } },
       h('span', { class: 'pl-img' }, p.motifs[0]?.thumb ? h('img', { src: (p.motifs.find(m => m.files.some(f => f.name === p.meta.cover)) || p.motifs[0]).thumb, alt: '' }) : null),
-      h('b', {}, p.name, p.meta.hidden ? h('span', { class: 'pill' }, 'versteckt') : null, p.motifs.some(m => m.staged) ? h('span', { class: 'pill run' }, 'neu') : null),
+      h('b', {}, p.name, p.meta.hidden ? h('span', { class: 'pill bad' }, 'ausgeblendet') : p.meta.unlisted ? h('span', { class: 'pill' }, 'nur per Link') : null,
+        p.motifs.some(m => m.hidden) && !p.meta.hidden ? h('span', { class: 'pill' }, `${p.motifs.filter(m => m.hidden).length} Bilder aus`) : null, p.motifs.some(m => m.staged) ? h('span', { class: 'pill run' }, 'neu') : null),
       h('small', {}, `${p.motifs.length} Motive · ${catName(p.meta.category) || 'ohne Ordner'}`)))));
     return;
   }
@@ -681,6 +685,7 @@ function viewPacks(main) {
       h('div', { class: 'row' },
         h('a', { class: 'btn', href: `/pack/${p.slug}/`, target: '_blank', rel: 'noopener' }, 'Seite ansehen'),
         h('button', { type: 'button', class: 'btn', onclick: () => { startUpload('add', p.folder); } }, '+ Bilder'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { meta.hidden = !meta.hidden; if (!meta.hidden) delete meta.hidden; note({ type: meta.hidden ? 'pack-hide' : 'pack-show', pack: p.name }); render(); } }, meta.hidden ? '◉ Einblenden' : '◌ Ausblenden'),
         p.folder ? h('button', { type: 'button', class: 'btn', onclick: () => renamePack(p) }, 'Ordner umbenennen') : null,
         h('button', { type: 'button', class: 'btn btn-danger', onclick: () => deletePack(p) }, 'Pack löschen'))));
   main.append(section('A', 'Angaben', packFields(meta, (key, label) => { notePack(p.folder, label); }, { slug: p.slug })));
@@ -696,12 +701,23 @@ function motifCard(p, m) {
     m.title = title;
     notePack(p.folder, 'Bildtitel');
   } });
-  return h('div', { class: 'mc' + (isCover ? ' is-cover' : '') + (m.staged ? ' is-new' : '') },
+  const keys = m.files.map(f => (p.folder ? f.rel.slice(p.folder.length + 1) : f.rel));
+  const hidden = m.hidden;
+  const toggleHidden = () => {
+    const set = new Set(meta.hiddenFiles || []);
+    keys.forEach(k => (hidden ? set.delete(k) : set.add(k)));
+    meta.hiddenFiles = [...set];
+    if (!meta.hiddenFiles.length) delete meta.hiddenFiles;
+    note({ type: hidden ? 'images-show' : 'images-hide', pack: p.name, count: 1 });
+    render();
+  };
+  return h('div', { class: 'mc' + (isCover ? ' is-cover' : '') + (m.staged ? ' is-new' : '') + (hidden ? ' is-hidden' : '') },
     h('div', { class: 'mc-img' }, m.thumb ? h('img', { src: m.thumb, alt: '', loading: 'lazy' }) : h('span', { class: 'muted' }, 'Vorschau nach dem Build')),
     titleIn,
     h('small', { class: 'muted' }, m.files.map(f => f.name).join(' · ')),
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'lnk', onclick: () => { meta.cover = m.files[0].name; notePack(p.folder, 'Cover'); render(); } }, isCover ? '★ Cover' : '☆ Cover'),
+      h('button', { type: 'button', class: 'lnk', onclick: toggleHidden }, hidden ? '◉ Einblenden' : '◌ Ausblenden'),
       h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => {
         if (!window.confirm(`„${m.title}“ (${m.files.length} ${m.files.length === 1 ? 'Datei' : 'Dateien'}) entfernen?`)) return;
         for (const f of m.files) vfs.delete(f.path);
