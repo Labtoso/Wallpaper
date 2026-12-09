@@ -88,7 +88,8 @@ function writeUrl() {
 
 // ---------------------------------------------------------------- data
 async function load() {
-  const res = await fetch('manifest.json', { cache: 'no-cache' });
+  // query string: GitHub Pages' CDN caches files for 10 minutes, a fresh URL skips that after a publish
+  const res = await fetch(`manifest.json?t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error('manifest.json fehlt');
   const raw = await res.json();
   let preview = null;
@@ -281,7 +282,7 @@ function syncControls() {
   $('#f-sort-m').value = state.sort;
   const pack = data.packs.find(p => p.slug === state.pack);
   const zipBtn = $('#pack-zip');
-  zipBtn.hidden = !pack || !S.downloads.zip;
+  zipBtn.hidden = !pack || !S.downloads.zip || route.type === 'pack'; // the pack page has its own big button
   if (pack) zipBtn.textContent = `Pack laden · ${bytes(pack.zipBytes)}`;
   const heroZip = $('#hero-zip');
   heroZip.hidden = !pack || !S.downloads.zip;
