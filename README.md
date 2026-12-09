@@ -59,7 +59,7 @@ Ohne Angabe wird der Titel aus dem Dateinamen gebildet (Wörter wie „wallpaper
 
 ## Funktionen
 
-- Startseite: Alle Motive landen auf einem Stapel und werden zu einer Collage ausgeteilt, die der Maus folgt und beim Scrollen auseinanderdriftet. Darunter werden die Packs gewählt, der Stapel mischt sich dann neu. „Neu mischen“ teilt noch einmal aus. Danach bewegt sich die Collage ständig weiter: Karten schweben, weichen der Maus aus, neigen sich zu ihr und tauschen ab und zu die Plätze.
+- Startseite: Startanimation nach Wahl in der Verwaltung (Standard: Raster-Wand, deren Spalten im Takt weiterrücken). Darunter Ordner und Packs, danach alle Bilder.
 - Filter nach Format (Desktop, Handy), Farbe und Sortierung (Pack, A–Z, Pixel, Farbe). Filter und Suche stehen in der URL und lassen sich teilen.
 - Suche über Titel, Pack, Farbe, Auflösung, Urheber und Tags. Taste `/` springt in die Suche.
 - Bildansicht mit Vorschau in hoher Auflösung, Pfeiltasten oder Wischen zum Blättern, `Esc` schließt.
@@ -68,6 +68,39 @@ Ohne Angabe wird der Titel aus dem Dateinamen gebildet (Wörter wie „wallpaper
 - Alle Animationen laufen mit GSAP (Flip, SplitText, Draggable, Inertia, ScrollTrigger): Karten lassen sich mit der Maus werfen, die Collage kippt beim Scrollen nach hinten weg, Filterwechsel ordnen die Bilder fließend um, Bildansicht öffnet direkt aus dem Vorschaubild.
 - Dunkler und heller Modus, folgt standardmäßig der Systemeinstellung.
 - Impressum-Link im Footer, in der Bildansicht und im Pack-Dialog.
+
+## Verwaltung unter /admin
+
+`wallpaper.labtoso.de/admin` ist nirgends verlinkt, steht nicht in der Sitemap und trägt `noindex`. In `robots.txt` steht der Pfad absichtlich nicht, weil diese Datei öffentlich ist und ihn sonst verraten würde.
+
+**Anmelden:** Die Seite ist statisch, deshalb gibt es keinen eigenen Server. Angemeldet wird mit einem Fine-grained Token des GitHub-Kontos Labtoso:
+
+1. Auf /admin „Bei GitHub erzeugen“ drücken. Name, Ablauf (90 Tage) und Rechte (`Contents: Read and write`, `Actions: Read`) sind vorausgefüllt.
+2. Bei „Repository access“ „Only select repositories“ → `labtoso/wallpaper` wählen, Token erzeugen, auf /admin einfügen.
+3. Optional „Auf diesem Gerät merken“: Der Token wird mit einer PIN verschlüsselt (PBKDF2 + AES-GCM) im Browser abgelegt. Fünf falsche PINs löschen ihn. Ohne Merken verschwindet er beim Schließen des Tabs.
+
+Bei jeder Anmeldung prüft die Seite über die GitHub-API, dass der Token zur Konto-ID 235880825 (Labtoso) gehört und Schreibrecht hat. Den eigentlichen Schutz liefert GitHub selbst: Ohne Schreibrecht auf das Repository kann niemand etwas ändern, egal was im Browser passiert. Die Seite enthält keinen Token. Nach 30 Minuten ohne Eingabe sperrt sich die Verwaltung.
+
+**Funktionen:**
+
+- Hochladen: neues Pack, Bilder zu einem Pack, Einzelbilder. Vorschau, Desktop- und Handy-Version werden automatisch zu einem Motiv gruppiert, Cover wählbar, Größenprüfung (GitHub-Grenze 100 MB je Datei).
+- Benennung nach Schema (`{pack}-{nr}`, `{titel}`, `{datum}`, `{kategorie}` …) mit Live-Vorschau der neuen Dateinamen, Titel-Schema oder Titel je Bild.
+- Packs: Ordner (Kategorie) mit Unterordnern, Beschreibung, Tags, Credits (Rolle, Name, Link, Notiz), Herkunft, Lizenz, Kopfbereich der Pack-Seite, Galerie-Ansicht, Bildtitel, eigene Akzentfarbe, „nicht gelistet“, Hervorheben. Umbenennen, Bilder entfernen, Pack löschen.
+- Ordner: beliebig tief verschachtelt, Reihenfolge, Adresse, Beschreibung, Farbe. Jeder Ordner hat eine Seite unter `/kategorie/<pfad>/`.
+- Design & Seite mit Live-Vorschau (Desktop/Handy): Startanimation (Raster-Wand, 3D-Karussell, Collage, ohne), Tempo, Höhe, Untertitel, hervorgehobenes Pack, Akzentfarbe, Standard-Darstellung, Hell/Dunkel-Schalter, Schrift, Ecken, Filmkorn, Galerie-Ansicht (Kontaktbogen, Raster, Mauerwerk, Filmstreifen), Bildgröße, Bildtitel, Hover-Effekt, Standard-Sortierung, Filterleiste, Ordner-Look (Bilderstapel, Mappe, Kacheln, Liste), Pack-Kopf (Banner, Geteilt, Mosaik, Minimal), Credits, weitere Packs, ZIP-Downloads, Zuschneiden, Hinweisleiste, „Neu“-Badge, Seitentitel und Beschreibung für Suchmaschinen.
+- Alle Änderungen sammeln sich unten in einer Leiste und gehen mit einem Commit live. Die Commit-Nachricht ist optional; leer wird sie aus den Änderungen erzeugt („Pack „X“ mit 12 Bilder in Minecraft › Collectibles hinzugefügt“). Commits laufen unter der Identität github-actions[bot].
+- Verlauf mit Build-Status, Sicherheit mit Ablaufdatum des Tokens.
+
+Alles, was nicht aus Bildern besteht, liegt in `content/site.json` und wird beim Build in `manifest.json` übernommen.
+
+## Adressen
+
+| Adresse | Inhalt |
+| --- | --- |
+| `/` | Startseite mit Animation, Ordnern und allen Bildern |
+| `/pack/<name>/` | Pack-Seite mit Kopfbereich, Credits, ZIP |
+| `/kategorie/<pfad>/` | Ordner mit Unterordnern und Packs |
+| `/admin/` | Verwaltung |
 
 ## Lokal starten
 
@@ -87,6 +120,11 @@ npm run build   # erzeugt dist/
 | `index.html`, `src/` | Seite, Styles, Logik, Schriften |
 | `scripts/catalog.mjs` | Erkennt Packs, Motive und Varianten in `assets/` |
 | `scripts/build.mjs` | Vorschaubilder (sharp), Farben, ZIP-Packs, `manifest.json` → `dist/` |
+| `scripts/pages.mjs` | HTML je Pack und Ordner, 404, `robots.txt`, `sitemap.xml` |
+| `src/shared.js` | Einstellungen, Ordner, Benennung, Commit-Texte (Seite, Verwaltung, Build) |
+| `src/intro-*.js` | Die drei Startanimationen |
+| `admin/`, `src/admin/` | Verwaltung |
+| `content/site.json` | Einstellungen, Ordner, Pack-Angaben |
 | `scripts/dev.mjs` | Lokale Vorschau mit automatischem Neubau |
 | `uploader/` | Windows-Upload-Programm |
 

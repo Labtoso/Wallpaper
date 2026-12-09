@@ -3,39 +3,12 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-export const IMAGE = /\.(jpe?g|png|webp|avif|gif|tiff?)$/i;
+import { IMAGE, baseName, slugify, humanTitle } from '../src/shared.js';
+export { IMAGE, baseName, slugify, humanTitle };
 export const ROOT_PACK = 'Sammlung';
 
 const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
 export const compare = (a, b) => collator.compare(a, b);
-
-// Size or device hints at the end of a file name. Stripped to find siblings.
-const VARIANT_TAIL = /[\s._-]+(\d{3,5}\s?x\s?\d{3,5}|\d{1,2}x\d{1,2}|[248]k|uhd|qhd|wqhd|fhd|hd|full|mobile|desktop|phone|handy|tablet|portrait|landscape|hoch|quer|vertical|horizontal)$/i;
-const NOISE = new Set(['wallpaper', 'wallpapers', 'wp', 'bg', 'background', 'img', 'image', 'bild']);
-
-export function baseName(file) {
-  let name = path.parse(file).name;
-  for (let guard = 0; guard < 6 && VARIANT_TAIL.test(name); guard++) name = name.replace(VARIANT_TAIL, '');
-  return name || path.parse(file).name;
-}
-
-export function slugify(value) {
-  return value
-    .toLowerCase()
-    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
-    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
-}
-
-export function humanTitle(base, packName = '') {
-  const packWords = new Set(packName.toLowerCase().split(/[^a-z0-9äöüß]+/i).filter(Boolean));
-  const words = base.split(/[\s._-]+/).filter(Boolean);
-  const kept = words.filter(w => !NOISE.has(w.toLowerCase()) && !packWords.has(w.toLowerCase()));
-  const result = (kept.length ? kept : words)
-    .map(w => (/^\d+$/.test(w) || /[A-Z].*[A-Z]/.test(w)) ? w : w[0].toUpperCase() + w.slice(1))
-    .join(' ');
-  return result || base;
-}
 
 async function readJson(file) {
   try { return JSON.parse(await readFile(file, 'utf8')); }

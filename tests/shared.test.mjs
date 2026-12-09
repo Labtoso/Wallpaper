@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { resolveSettings, categoryTree, subtree, applyScheme, applyTitle, summarize, safeName, newId } from '../src/shared.js';
+import { pageHtml } from '../scripts/pages.mjs';
+
+test('settings fall back to defaults and reject bad values', () => {
+  const s = resolveSettings({ intro: { style: 'ring', speed: 9 }, design: { accent: 'red' }, banner: { link: 'javascript:alert(1)' }, extra: 1 });
+  assert.equal(s.intro.style, 'ring');
+  assert.equal(s.intro.speed, 2);
+  assert.equal(s.design.accent, '#ff5b1f');
+  assert.equal(s.banner.link, '');
+  assert.equal(s.gallery.layout, 'sheet');
+  assert.equal(s.extra, undefined);
+  assert.equal(resolveSettings({}).intro.style, 'wall');
+});
+
+test('categories nest by parent and build paths', () => {
+  const t = categoryTree([
+    { id: 'mc', name: 'Minecraft', parent: '' },
+    { id: 'mc-col', name: 'Collectibles', parent: 'mc' },
+    { id: 'loop', name: 'Loop', parent: 'loop' },
+  ]);
+  assert.equal(t.byId.get('mc-col').path, 'minecraft/collectibles');
+  assert.deepEqual(subtree(t, 'mc'), ['mc', 'mc-col']);
+  assert.equal(t.byId.get('loop').path, 'loop');
+  assert.equal(newId('Minecraft', new Set(['minecraft'])), 'minecraft-2');
+});
+
+test('naming schemes', () => {
+  assert.equal(applyScheme('{pack}-{nr}', { pack: 'Grüne Weite', nr: 3 }), 'gruene-weite-03');
+  assert.equal(applyScheme('{name}', { name: 'a/b:c' }), 'abc');
+  assert.equal(applyTitle('{pack} #{nr}', { pack: 'Cozy', nr: 4 }), 'Cozy #4');
+  assert.equal(safeName('  ..Pack: <1>  '), 'Pack 1');
+});
+
+test('commit messages are generated from changes', () => {
+  assert.equal(summarize([{ type: 'pack-add', pack: 'Cozy', count: 12, category: 'Minecraft › Collectibles' }]), 'Pack „Cozy“ mit 12 Bilder in Minecraft › Collectibles hinzugefügt');
+  const multi = summarize([{ type: 'images-add', pack: 'A', count: 1 }, { type: 'settings', keys: ['Akzentfarbe'] }]);
+  assert.match(multi, /^1 Bild zu „A“ hinzugefügt und 1 weitere Änderung\n\n- /);
+  assert.equal(summarize([]), 'Inhalte aktualisiert');
+});
+
+test('pages get base, canonical and escaped titles', () => {
+  const html = pageHtml('<html lang="de" data-theme="dark"><head><meta charset="utf-8"><title>x</title><meta name="description" content="d"></head></html>', {
+    settings: resolveSettings({}), title: 'A "B" <C>', description: 'Text', url: '/pack/a/', image: 'img/x.webp', noindex: true,
+  });
+  assert.match(html, /<base href="\/">/);
+  assert.match(html, /<title>A &quot;B&quot; &lt;C&gt;<\/title>/);
+  assert.match(html, /rel="canonical" href="https:\/\/wallpaper.labtoso.de\/pack\/a\/"/);
+  assert.match(html, /name="robots" content="noindex"/);
+  assert.match(html, /data-intro="wall"/);
+});

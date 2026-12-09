@@ -26,7 +26,7 @@ async function rebuild() {
 await rebuild();
 
 let timer;
-for (const dir of ['assets', 'src']) {
+for (const dir of ['assets', 'src', 'content', 'admin']) {
   watch(path.join(root, dir), { recursive: true }, () => { clearTimeout(timer); timer = setTimeout(rebuild, 400); });
 }
 watch(path.join(root, 'index.html'), () => { clearTimeout(timer); timer = setTimeout(rebuild, 400); });
@@ -42,6 +42,10 @@ createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': types[path.extname(file).toLowerCase()] || 'application/octet-stream', 'content-length': info.size, 'cache-control': 'no-cache' });
     createReadStream(file).pipe(res);
   } catch {
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Nicht gefunden');
+    try {
+      const fallback = path.join(dist, '404.html');
+      res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
+      createReadStream(fallback).pipe(res);
+    } catch { res.writeHead(404).end(); }
   }
 }).listen(port, '127.0.0.1', () => console.log(`Vorschau: http://127.0.0.1:${port}`));

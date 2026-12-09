@@ -1,4 +1,4 @@
-import { intro } from './intro.js';
+import { resolveSettings, categoryTree, subtree } from './shared.js';
 import { ASPECTS, FORMATS, targetSize, bestVariant, layout, outputFormat, isPassthrough, render, save, saveUrl, zip } from './export.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -12,7 +12,7 @@ const h = (tag, attrs = {}, ...children) => {
     else if (k.startsWith('--')) el.style.setProperty(k, v);
     else el.setAttribute(k, v === true ? '' : v);
   }
-  el.append(...children.flat().filter(c => c != null && c !== false));
+  el.append(...children.flat(Infinity).filter(c => c != null && c !== false));
   return el;
 };
 
@@ -58,7 +58,11 @@ function hue(hex) {
 
 // ---------------------------------------------------------------- state
 const state = { pack: '', q: '', format: 'all', color: 'all', sort: 'pack' };
-let data = { packs: [], motifs: [] };
+let data = { packs: [], motifs: [], categories: [], settings: resolveSettings({}) };
+let scope = [];          // motifs that belong to the current page
+let route = { type: 'home' };
+let S = data.settings;   // resolved settings
+const PREVIEW = new URLSearchParams(location.search).has('vorschau');
 let list = [];
 const els = new Map();
 
@@ -68,15 +72,16 @@ function readUrl() {
   state.q = p.get('q') || '';
   state.format = ['desktop', 'mobile'].includes(p.get('format')) ? p.get('format') : 'all';
   state.color = FAMILIES[p.get('farbe')] ? p.get('farbe') : 'all';
-  state.sort = ['name', 'res', 'color'].includes(p.get('sort')) ? p.get('sort') : 'pack';
+  state.sort = ['pack', 'name', 'res', 'color', 'new'].includes(p.get('sort')) ? p.get('sort') : S.gallery.sort;
 }
 function writeUrl() {
   const p = new URLSearchParams();
-  if (state.pack) p.set('pack', state.pack);
+  if (state.pack && route.type === 'home') p.set('pack', state.pack);
   if (state.q) p.set('q', state.q);
   if (state.format !== 'all') p.set('format', state.format);
   if (state.color !== 'all') p.set('farbe', state.color);
-  if (state.sort !== 'pack') p.set('sort', state.sort);
+  if (state.sort !== S.gallery.sort) p.set('sort', state.sort);
+  if (PREVIEW) p.set('vorschau', '');
   const qs = p.toString();
   history.replaceState(history.state, '', (qs ? '?' + qs : location.pathname) + location.hash);
 }
@@ -86,6 +91,11 @@ async function load() {
   const res = await fetch('manifest.json', { cache: 'no-cache' });
   if (!res.ok) throw new Error('manifest.json fehlt');
   const raw = await res.json();
+  let preview = null;
+  if (PREVIEW) { try { preview = JSON.parse(localStorage.getItem('wp-preview') || 'null'); } catch { /* ignore */ } }
+  raw.settings = resolveSettings(preview?.settings ?? raw.settings ?? {});
+  raw.categories ||= [];
+  if (preview?.packs) for (const p of raw.packs) Object.assign(p, preview.packs[p.slug] || {});
   const packBySlug = new Map(raw.packs.map(p => [p.slug, p]));
   raw.motifs.forEach((m, i) => {
     m.no = i + 1;
@@ -102,15 +112,27 @@ async function load() {
       Math.max(...m.variants.map(v => v.width)) >= 3800 ? '4k uhd' : '',
     ].join(' '));
   });
+  const newDays = raw.settings.badges.newDays;
   raw.packs.forEach(p => {
-    p.cover = raw.motifs.find(m => m.pack === p.slug && m.wide)?.wide || raw.motifs.find(m => m.pack === p.slug)?.primary;
+    const own = raw.motifs.filter(m => m.pack === p.slug);
+    const c = own.find(m => m.slug === p.cover) || own.find(m => m.wide) || own[0];
+    p.coverMotif = c;
+    p.cover = c ? (c.wide || c.primary) : null;
+    p.thumbs = [c, ...own.filter(m => m !== c)].filter(Boolean).slice(0, 6).map(m => (m.wide || m.primary));
+    p.credits ||= [];
+    p.listed = !p.hidden;
+    p.isNew = Boolean(newDays && p.added && (Date.now() - Date.parse(p.added)) / 864e5 <= newDays);
+    p.addedTime = Date.parse(p.added) || 0;
   });
+  raw.motifs.forEach(m => { if (m.packInfo?.credits?.length) m.searchText += ' ' + norm(m.packInfo.credits.map(c => c.name).join(' ')); });
   data = raw;
+  S = raw.settings;
+  data.tree = categoryTree(raw.categories.map(c => ({ ...c })));
 }
 
 function filtered() {
   const tokens = norm(state.q).split(/\s+/).filter(Boolean);
-  let out = data.motifs.filter(m =>
+  let out = scope.filter(m =>
     (!state.pack || m.pack === state.pack) &&
     (state.format === 'all' || (state.format === 'desktop' ? m.wide : m.tall)) &&
     (state.color === 'all' || m.variants.some(v => v.family === state.color)) &&
@@ -119,6 +141,7 @@ function filtered() {
     name: (a, b) => a.title.localeCompare(b.title, 'de', { numeric: true }),
     res: (a, b) => b.primary.width * b.primary.height - a.primary.width * a.primary.height,
     color: (a, b) => hue(shown(a).color) - hue(shown(b).color),
+    new: (a, b) => (b.packInfo?.addedTime || 0) - (a.packInfo?.addedTime || 0) || a.no - b.no,
   }[state.sort];
   if (by) out = [...out].sort(by);
   return out;
@@ -130,7 +153,7 @@ let deckApi = null;
 function renderTabs() {
   const tabs = $('#tabs');
   const squiggle = $('#squiggle');
-  const rows = [{ slug: '', name: 'Alle', count: data.motifs.length }, ...data.packs];
+  const rows = [{ slug: '', name: 'Alle', count: scope.length }, ...data.packs.filter(p => p.listed)];
   tabs.replaceChildren(squiggle, ...rows.map(p => h('button', {
     type: 'button', class: 'tab', 'data-pack': p.slug, 'aria-pressed': String(state.pack === p.slug),
     onclick: () => setPack(p.slug),
@@ -182,13 +205,13 @@ function setPack(slug) {
   state.pack = slug;
   document.querySelectorAll('#tabs .tab').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.pack === slug)));
   moveSquiggle();
-  deckApi?.show(slug ? data.motifs.filter(m => m.pack === slug) : data.motifs);
+  deckApi?.show(slug ? data.motifs.filter(m => m.pack === slug) : scope);
   update();
 }
 
 // ---------------------------------------------------------------- controls
 function renderControls() {
-  const fams = Object.keys(FAMILIES).filter(f => data.motifs.some(m => m.variants.some(v => v.family === f)));
+  const fams = Object.keys(FAMILIES).filter(f => scope.some(m => m.variants.some(v => v.family === f)));
   $('#f-color').replaceChildren(
     h('button', { type: 'button', class: 'swatch swatch-all', 'data-v': 'all', 'aria-label': 'Alle Farben', title: 'Alle Farben' }),
     ...fams.map(f => h('button', { type: 'button', class: 'swatch', 'data-v': f, '--c': FAMILIES[f].c, title: FAMILIES[f].label, 'aria-label': FAMILIES[f].label })));
@@ -210,8 +233,10 @@ function renderControls() {
   q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { state.q = q.value.trim(); update(); }, 120); });
   q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; state.q = ''; update(); q.blur(); } });
   $('#reset').addEventListener('click', () => {
-    Object.assign(state, { pack: '', q: '', format: 'all', color: 'all', sort: 'pack' });
-    q.value = ''; if (state.pack) setPack(''); else update();
+    const hadPack = state.pack && route.type === 'home';
+    Object.assign(state, { q: '', format: 'all', color: 'all', sort: S.gallery.sort });
+    q.value = '';
+    if (hadPack) setPack(''); else update();
   });
   $('#pack-zip').addEventListener('click', () => openPackDialog(data.packs.find(p => p.slug === state.pack)));
 }
@@ -241,13 +266,13 @@ function syncControls() {
   $('#f-sort-m').value = state.sort;
   const pack = data.packs.find(p => p.slug === state.pack);
   const zipBtn = $('#pack-zip');
-  zipBtn.hidden = !pack;
+  zipBtn.hidden = !pack || !S.downloads.zip;
   if (pack) zipBtn.textContent = `Pack laden · ${bytes(pack.zipBytes)}`;
   const heroZip = $('#hero-zip');
-  heroZip.hidden = !pack;
+  heroZip.hidden = !pack || !S.downloads.zip;
   if (pack) heroZip.textContent = `ZIP · ${bytes(pack.zipBytes)}`;
   const countEl = $('#count');
-  const total = data.motifs.length;
+  const total = scope.length;
   const from = { v: countEl._v ?? list.length };
   countEl._v = list.length;
   gsap.to(from, {
@@ -288,7 +313,7 @@ function frameFor(m) {
     img.addEventListener('load', loaded);
     img.addEventListener('error', loaded);
     gsap.set(img, { autoAlpha: 0 });
-    el = h('a', { class: 'frame', href: `#${m.slug}`, 'data-slug': m.slug },
+    el = h('a', { class: 'frame', href: `${location.pathname}#${m.slug}`, 'data-slug': m.slug },
       h('div', { class: 'frame-img' }, img),
       h('div', { class: 'cap' },
         h('span', { class: 'cap-t' }, m.title),
@@ -303,9 +328,9 @@ function frameFor(m) {
     // the print slides under the cursor like a loupe over a contact sheet
     const ix = gsap.quickTo(img, 'xPercent', { duration: 0.9, ease: 'power3' });
     const iy = gsap.quickTo(img, 'yPercent', { duration: 0.9, ease: 'power3' });
-    el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') gsap.to(img, { scale: 1.12, duration: 1, overwrite: 'auto' }); });
+    el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && S.gallery.hover === 'loupe') gsap.to(img, { scale: 1.12, duration: 1, overwrite: 'auto' }); });
     el.addEventListener('pointermove', e => {
-      if (e.pointerType !== 'mouse') return;
+      if (e.pointerType !== 'mouse' || S.gallery.hover !== 'loupe') return;
       const r = el.getBoundingClientRect();
       ix(((e.clientX - r.left) / r.width - 0.5) * -8);
       iy(((e.clientY - r.top) / r.height - 0.5) * -8);
@@ -381,18 +406,20 @@ function optionsPanel({ motif, variant, pack, onChange, onGo, onPack }) {
         }, dims(x.width, x.height), h('small', {}, landscape(x) ? 'quer' : 'hoch'))))));
     }
 
+    const crop = S.downloads.crop;
+    if (!crop) { opts.size = 'original'; }
     const pickAspect = id => {
       opts.size = id; opts.focus = { x: 0.5, y: 0.5 }; opts.zoom = 1;
       // keep the file the person is looking at: a phone crop can be cut from the wide picture
       onChange({});
     };
-    parts.push(h('div', { class: 'opt' }, h('span', { class: 'label' }, 'Format'),
+    if (crop) parts.push(h('div', { class: 'opt' }, h('span', { class: 'label' }, 'Format'),
       h('div', { class: 'opt-seg' }, ASPECTS.map(a => h('button', {
         type: 'button', 'aria-pressed': String(opts.size === a.id), onclick: () => pickAspect(a.id),
       }, a.label)))));
 
     const aspect = ASPECTS.find(a => a.id === opts.size);
-    parts.push(h('div', { class: 'opt' }, h('span', { class: 'label' }, 'Auflösung'),
+    if (crop) parts.push(h('div', { class: 'opt' }, h('span', { class: 'label' }, 'Auflösung'),
       aspect.res
         ? h('div', { class: 'sizes' }, aspect.res.map((r, i) => h('button', {
           type: 'button', 'aria-pressed': String((opts.res ?? 1) === i),
@@ -434,7 +461,7 @@ function optionsPanel({ motif, variant, pack, onChange, onGo, onPack }) {
       !v && !passthrough ? 'Wird im Browser erzeugt, je Motiv die passende Datei.' : '');
     parts.push(go, hint);
 
-    if (onPack && motif) {
+    if (onPack && motif && S.downloads.zip) {
       const p = motif.packInfo;
       parts.push(h('div', { class: 'sub' },
         h('span', { class: 'label' }, `Pack · ${p.name}`),
@@ -468,7 +495,7 @@ const viewer = $('#viewer');
 const vImg = $('#v-img');
 const view = { motif: null, variant: null, from: null, pushed: false, panel: null };
 
-function viewList() { return list.length && list.some(m => m.slug === view.motif?.slug) ? list : data.motifs; }
+function viewList() { return list.length && list.some(m => m.slug === view.motif?.slug) ? list : scope.includes(view.motif) ? scope : data.motifs.filter(m => m.pack === view.motif?.pack); }
 
 function openViewer(slug, fromEl, { push = true } = {}) {
   const m = data.motifs.find(x => x.slug === slug);
@@ -526,13 +553,15 @@ function showMotif(m, variant, dir = 0) {
   title.textContent = m.title;
   const packBtn = $('#v-pack');
   packBtn.textContent = m.packInfo.name;
-  packBtn.onclick = () => { closeViewer(); setPack(m.pack); $('#controls').scrollIntoView({ behavior: reduced.matches ? 'auto' : 'smooth' }); };
+  packBtn.onclick = () => { location.href = packUrl(m.pack); };
   $('#v-specs').replaceChildren(...[
     ['Auflösung', `${dims(v.width, v.height)} px`],
     ['Seiten', ratio(v.width, v.height)],
     ['Datei', `${v.format.toUpperCase()} · ${bytes(v.bytes)}`],
     ['Farbe', [h('span', { class: 'chip', '--c': v.color }), v.color.toUpperCase()]],
     m.author ? ['Urheber', m.url ? h('a', { href: m.url, target: '_blank', rel: 'noopener' }, m.author) : m.author] : null,
+    !m.author && m.packInfo.credits.length ? ['Credits', m.packInfo.credits.map((c, i) => [i ? ', ' : '', c.url ? h('a', { href: c.url, target: '_blank', rel: 'noopener' }, c.name) : c.name])] : null,
+    !m.license && m.packInfo.license ? ['Lizenz', m.packInfo.licenseUrl ? h('a', { href: m.packInfo.licenseUrl, target: '_blank', rel: 'noopener' }, m.packInfo.license) : m.packInfo.license] : null,
     m.license ? ['Lizenz', m.licenseUrl ? h('a', { href: m.licenseUrl, target: '_blank', rel: 'noopener' }, m.license) : m.license] : null,
   ].filter(Boolean).flatMap(([k, val]) => [h('dt', {}, k), h('dd', {}, val)]));
 
@@ -850,31 +879,251 @@ function openPackDialog(pack) {
   });
 })();
 
+// ---------------------------------------------------------------- settings
+function applySettings(st) {
+  const root = document.documentElement.dataset;
+  Object.assign(root, {
+    font: st.design.font, radius: st.design.radius, intro: st.intro.style, height: st.intro.height,
+    hover: st.gallery.hover, size: st.gallery.size, filters: String(st.gallery.filters),
+  });
+  if (st.design.grain) root.grain = ''; else delete root.grain;
+  const accent = st.design.accent !== '#ff5b1f' ? st.design.accent : '';
+  if (accent) document.documentElement.style.setProperty('--accent-custom', accent);
+  else document.documentElement.style.removeProperty('--accent-custom');
+  if (PREVIEW) {
+    let saved = null;
+    try { saved = localStorage.getItem('theme'); } catch { /* private */ }
+    if (!saved && st.design.theme !== 'system') document.documentElement.dataset.theme = st.design.theme;
+  }
+  $('.mark-b').textContent = st.home.tagline;
+  $('#theme').hidden = !st.design.themeToggle;
+  const note = $('#notice');
+  note.hidden = !(st.banner.enabled && st.banner.text);
+  if (!note.hidden) {
+    note.replaceChildren(st.banner.link
+      ? h('a', { href: st.banner.link }, st.banner.text, h('span', { 'aria-hidden': 'true' }, ' →'))
+      : h('span', {}, st.banner.text));
+  }
+  if (PREVIEW) document.addEventListener('click', e => { const a = e.target.closest('a[href]'); if (a && a.origin === location.origin && !a.search.includes('vorschau')) { e.preventDefault(); location.href = a.pathname + '?vorschau' + a.hash; } }, true);
+}
+
+// ---------------------------------------------------------------- routes
+const packUrl = slug => `/pack/${encodeURIComponent(slug)}/`;
+const catUrl = c => `/kategorie/${c.path.split('/').map(encodeURIComponent).join('/')}/`;
+
+function parseRoute() {
+  const parts = location.pathname.split('/').filter(Boolean).map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+  if (parts[0] === 'pack' && parts[1]) return { type: 'pack', slug: parts[1] };
+  if (parts[0] === 'kategorie' && parts[1]) return { type: 'cat', path: parts.slice(1).join('/') };
+  if (parts.length && parts[0] !== 'index.html') return { type: 'missing' };
+  return { type: 'home' };
+}
+
+const packsIn = catId => data.packs.filter(p => p.listed && p.category === catId);
+const catById = id => data.tree.byId.get(id);
+
+function setupRoute() {
+  const hero = $('#hero');
+  if (route.type === 'pack') {
+    const pack = data.packs.find(p => p.slug === route.slug);
+    if (!pack) return notFound('Pack nicht gefunden');
+    hero.hidden = true;
+    state.pack = pack.slug;
+    scope = data.motifs.filter(m => m.pack === pack.slug);
+    $('#sheet').dataset.layout = pack.layout || S.gallery.layout;
+    $('#sheet').dataset.captions = pack.captions || S.gallery.captions;
+    if (pack.accent) document.documentElement.style.setProperty('--accent-custom', pack.accent);
+    document.title = `${pack.name} · ${S.seo.title}`;
+    renderPackHead(pack);
+    if (S.packPage.related) renderRelated(pack);
+    return true;
+  }
+  if (route.type === 'cat') {
+    const cat = [...data.tree.byId.values()].find(c => c.path === route.path);
+    if (!cat) return notFound('Ordner nicht gefunden');
+    hero.hidden = true;
+    const ids = new Set(subtree(data.tree, cat.id));
+    scope = data.motifs.filter(m => m.packInfo?.listed && ids.has(m.packInfo.category));
+    $('#sheet').dataset.layout = S.gallery.layout;
+    $('#sheet').dataset.captions = S.gallery.captions;
+    if (cat.accent) document.documentElement.style.setProperty('--accent-custom', cat.accent);
+    document.title = `${cat.name} · ${S.seo.title}`;
+    renderCatHead(cat);
+    renderFolders($('#browse'), cat.children, packsIn(cat.id), null);
+    return true;
+  }
+  if (route.type === 'missing') return notFound('Seite nicht gefunden');
+  scope = data.motifs.filter(m => m.packInfo?.listed);
+  if (!data.packs.some(p => p.slug === state.pack && p.listed)) state.pack = '';
+  $('#sheet').dataset.layout = S.gallery.layout;
+  $('#sheet').dataset.captions = S.gallery.captions;
+  if (S.intro.style === 'none') hero.hidden = true;
+  if (S.home.showFolders) {
+    const featured = data.packs.find(p => p.slug === S.home.featured);
+    renderFolders($('#browse'), data.tree.roots, S.folders.packsOnHome ? packsIn('') : [], featured);
+  }
+  return true;
+}
+
+function notFound(text) {
+  $('#hero').hidden = true;
+  $('#controls').hidden = true;
+  $('#page-head').replaceChildren(h('div', { class: 'ph-min' },
+    h('p', { class: 'crumbs' }, h('a', { href: '/' }, 'Start')),
+    h('h1', { class: 'ph-title' }, text),
+    h('a', { class: 'link-btn', href: '/' }, 'Zur Startseite')));
+  return false;
+}
+
+function crumbs(trail, extra) {
+  const items = [h('a', { href: '/' }, 'Start')];
+  for (const t of trail) {
+    const c = catById(t.id);
+    items.push(h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), c ? h('a', { href: catUrl(c) }, t.name) : h('span', {}, t.name));
+  }
+  if (extra) items.push(h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), h('span', { 'aria-current': 'page' }, extra));
+  return h('nav', { class: 'crumbs', 'aria-label': 'Pfad' }, items);
+}
+
+function creditList(pack) {
+  if (!S.packPage.credits) return null;
+  const rows = pack.credits.map(c => h('li', {},
+    c.role ? h('span', { class: 'cr-role' }, c.role) : null,
+    c.url ? h('a', { href: c.url, target: '_blank', rel: 'noopener' }, c.name) : h('span', {}, c.name),
+    c.note ? h('small', {}, c.note) : null));
+  if (pack.source) rows.push(h('li', {}, h('span', { class: 'cr-role' }, 'Quelle'), /^https?:/.test(pack.source) ? h('a', { href: pack.source, target: '_blank', rel: 'noopener' }, pack.source.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')) : h('span', {}, pack.source)));
+  if (pack.license) rows.push(h('li', {}, h('span', { class: 'cr-role' }, 'Lizenz'), pack.licenseUrl ? h('a', { href: pack.licenseUrl, target: '_blank', rel: 'noopener' }, pack.license) : h('span', {}, pack.license)));
+  return rows.length ? h('ul', { class: 'credits' }, rows) : null;
+}
+
+function renderPackHead(pack) {
+  const style = pack.header || S.packPage.header;
+  const cat = catById(pack.category);
+  const size = pack.zipBytes ? ` · ${bytes(pack.zipBytes)}` : '';
+  const zipBtn = S.downloads.zip ? h('button', { type: 'button', class: 'go go-inline', onclick: () => openPackDialog(pack) }, h('span', {}, 'Pack laden'), h('small', {}, `${pack.files} Dateien${size}`), h('span', { class: 'bar-fill' })) : null;
+  const meta = h('p', { class: 'ph-meta num' }, `${pack.count} ${pack.count === 1 ? 'Motiv' : 'Motive'}`, pack.added ? ` · ${new Date(pack.added).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })}` : '');
+  const text = h('div', { class: 'ph-text' },
+    crumbs(cat ? cat.trail : [], pack.name),
+    h('h1', { class: 'ph-title' }, pack.name, pack.isNew ? h('span', { class: 'badge' }, 'Neu') : null),
+    meta,
+    pack.description ? h('p', { class: 'ph-desc' }, pack.description) : null,
+    creditList(pack),
+    zipBtn);
+  const cover = pack.cover;
+  let visual = null;
+  if (style === 'banner' && cover) visual = h('div', { class: 'ph-banner', '--c': cover.average }, h('img', { src: cover.preview, alt: '' }));
+  if (style === 'split' && cover) visual = h('div', { class: 'ph-split', '--c': cover.average }, h('img', { src: cover.preview, alt: '' }));
+  if (style === 'mosaic') visual = h('div', { class: 'ph-mosaic' }, pack.thumbs.slice(0, 5).map(v => h('span', { '--c': v.average }, h('img', { src: v.thumb, alt: '' }))));
+  const head = h('header', { class: `ph ph-is-${style}` }, visual, text);
+  $('#page-head').replaceChildren(head);
+  if (!reduced.matches) {
+    gsap.from(head.querySelectorAll('.ph-text > *'), { autoAlpha: 0, y: 24, stagger: 0.06, duration: 0.9, delay: 0.1 });
+    if (visual) gsap.from(visual.querySelectorAll('img'), { scale: 1.15, autoAlpha: 0, duration: 1.6, stagger: 0.08, ease: 'expo.out' });
+  }
+}
+
+function renderCatHead(cat) {
+  const head = h('header', { class: 'ph ph-is-minimal ph-cat' }, h('div', { class: 'ph-text' },
+    crumbs(cat.trail.slice(0, -1), cat.name),
+    h('h1', { class: 'ph-title' }, cat.name),
+    h('p', { class: 'ph-meta num' }, `${data.categories.find(x => x.id === cat.id)?.packs ?? 0} Packs · ${scope.length} Motive`),
+    cat.description ? h('p', { class: 'ph-desc' }, cat.description) : null));
+  $('#page-head').replaceChildren(head);
+  if (!reduced.matches) gsap.from(head.querySelectorAll('.ph-text > *'), { autoAlpha: 0, y: 24, stagger: 0.06, duration: 0.9 });
+}
+
+// One card per folder or pack, in the style chosen in the admin panel.
+function folderCard({ href, title, sub, thumbs, badge, kind, accent }) {
+  const style = S.folders.style;
+  const pics = thumbs.filter(Boolean).slice(0, style === 'stack' ? 3 : style === 'folder' ? 3 : 1);
+  const art = h('span', { class: 'fc-art' }, pics.length
+    ? pics.map((v, i) => h('span', { class: `fc-pic fc-pic-${i}`, '--c': v.average }, h('img', { src: v.thumb, alt: '', loading: 'lazy', decoding: 'async' })))
+    : h('span', { class: 'fc-pic fc-empty' }));
+  return h('a', { class: `fc fc-${kind}`, href, '--fc-accent': accent || null },
+    style === 'folder' ? h('span', { class: 'fc-tab', 'aria-hidden': 'true' }) : null,
+    art,
+    h('span', { class: 'fc-text' },
+      h('span', { class: 'fc-title' }, title, badge ? h('span', { class: 'badge' }, badge) : null),
+      S.folders.counts && sub ? h('span', { class: 'fc-sub num' }, sub) : null));
+}
+
+function renderFolders(root, cats, packs, featured) {
+  const cards = [
+    ...cats.map(c => {
+      const full = data.categories.find(x => x.id === c.id) || {};
+      const thumbs = (full.covers || []).map(slug => data.motifs.find(m => m.slug === slug)).filter(Boolean).map(m => m.wide || m.primary);
+      if (!full.count && !c.children.length) return null;
+      return folderCard({ href: catUrl(c), title: c.name, sub: `${full.packs || 0} Packs · ${full.count || 0} Motive`, thumbs, kind: 'cat', accent: c.accent });
+    }),
+    ...packs.map(p => folderCard({ href: packUrl(p.slug), title: p.name, sub: `${p.count} Motive`, thumbs: p.thumbs, badge: p.isNew ? 'Neu' : '', kind: 'pack', accent: p.accent })),
+  ].filter(Boolean);
+  const parts = [];
+  if (featured) {
+    parts.push(h('a', { class: 'feature', href: packUrl(featured.slug), '--c': featured.cover?.average },
+      featured.cover ? h('img', { src: featured.cover.preview, alt: '', loading: 'lazy' }) : null,
+      h('span', { class: 'feature-text' },
+        h('span', { class: 'feature-kicker' }, 'Empfohlen'),
+        h('span', { class: 'feature-title' }, featured.name),
+        h('span', { class: 'feature-sub num' }, `${featured.count} Motive${featured.credits[0] ? ' · von ' + featured.credits[0].name : ''}`))));
+  }
+  if (cards.length) parts.push(h('div', { class: `folders fs-${S.folders.style}` }, cards));
+  root.replaceChildren(...parts);
+  root.hidden = !parts.length;
+  if (!reduced.matches && cards.length) {
+    const items = root.querySelectorAll('.fc, .feature');
+    gsap.set(items, { autoAlpha: 0, y: 40 });
+    ScrollTrigger.batch(items, { start: 'top 92%', once: true, onEnter: b => gsap.to(b, { autoAlpha: 1, y: 0, stagger: 0.07, duration: 1 }) });
+  }
+}
+
+function renderRelated(pack) {
+  const same = data.packs.filter(p => p.listed && p !== pack && p.category === pack.category);
+  const others = data.packs.filter(p => p.listed && p !== pack && p.category !== pack.category);
+  const pick = [...same, ...others].slice(0, 6);
+  if (!pick.length) return;
+  const box = $('#related');
+  box.hidden = false;
+  const inner = h('div', {});
+  box.replaceChildren(h('h2', { class: 'rel-title' }, 'Weitere Packs'), inner);
+  renderFolders(inner, [], pick, null);
+}
+
 // ---------------------------------------------------------------- boot
 $('#year').textContent = new Date().getFullYear();
-readUrl();
 try {
   await load();
 } catch (error) {
   $('#sheet').replaceChildren(h('p', { class: 'empty-big' }, 'Katalog nicht geladen'));
   throw error;
 }
-renderTabs();
-renderControls();
-update({ animate: false });
-// Scroll: the hero bar fades out as you leave the wall.
-if (!reduced.matches) {
-  gsap.to('.hero-bar', {
-    yPercent: -40, autoAlpha: 0, ease: 'none',
-    scrollTrigger: { trigger: '#hero', start: '35% top', end: 'bottom top', scrub: 0.6 },
+applySettings(S);
+route = parseRoute();
+readUrl();
+const ok = setupRoute();
+if (ok) {
+  if (route.type === 'home') renderTabs();
+  renderControls();
+  update({ animate: false });
+  if (!reduced.matches && route.type === 'home') {
+    gsap.to('.hero-bar', {
+      yPercent: -40, autoAlpha: 0, ease: 'none',
+      scrollTrigger: { trigger: '#hero', start: '35% top', end: 'bottom top', scrub: 0.6 },
+    });
+  }
+  const listed = data.packs.filter(p => p.listed);
+  const listedMotifs = data.motifs.filter(m => m.packInfo?.listed);
+  const totalFiles = listedMotifs.reduce((n, m) => n + m.variants.length, 0);
+  $('#stats').innerHTML = `<span class="st-x">${listed.length} Packs · </span>${listedMotifs.length} Motive<span class="st-x"> · ${totalFiles} Dateien</span>`;
+  if (route.type === 'home' && S.intro.style !== 'none') startIntro();
+  const initial = decodeURIComponent(location.hash.slice(1));
+  if (initial && data.motifs.some(m => m.slug === initial)) openViewer(initial, null, { push: false });
+}
+
+async function startIntro() {
+  const mod = await import(`./intro-${S.intro.style}.js`);
+  deckApi = mod.intro({
+    hero: $('#hero'), deck: $('#deck'), counter: $('#hero-count'), shuffleButton: $('#shuffle'),
+    motifs: state.pack ? data.motifs.filter(m => m.pack === state.pack) : scope,
+    reduced, onOpen: (slug, el) => openViewer(slug, el), speed: S.intro.speed,
   });
 }
-const totalFiles = data.motifs.reduce((n, m) => n + m.variants.length, 0);
-$('#stats').innerHTML = `<span class="st-x">${data.packs.length} Packs · </span>${data.motifs.length} Motive<span class="st-x"> · ${totalFiles} Dateien</span>`;
-deckApi = intro({
-  hero: $('#hero'), deck: $('#deck'), counter: $('#hero-count'), shuffleButton: $('#shuffle'),
-  motifs: state.pack ? data.motifs.filter(m => m.pack === state.pack) : data.motifs,
-  reduced, onOpen: (slug, el) => openViewer(slug, el),
-});
-const initial = decodeURIComponent(location.hash.slice(1));
-if (initial && data.motifs.some(m => m.slug === initial)) openViewer(initial, null, { push: false });
