@@ -207,7 +207,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   }).observe(deck);
   lastW = deck.clientWidth;
 
-  shuffleButton.addEventListener('click', () => { pending = {}; run(); });
+  shuffleButton?.addEventListener('click', () => { pending = {}; run(); });
   pending = {};
   run();
   if (!reduced.matches) beat = gsap.delayedCall(BEAT / speed + 1.2, step);
