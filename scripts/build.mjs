@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { scan } from './catalog.mjs';
 import { writeZip } from './zip.mjs';
+import { CONTENT_FILE, normalizeContent, resolveSettings, categoryTree, subtree, slugify } from '../src/shared.js';
+import { renderPages } from './pages.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const assetsDir = path.join(root, 'assets');
@@ -18,6 +20,7 @@ const PREVIEW = 2560;  // viewer, fit inside PREVIEW x PREVIEW
 sharp.concurrency(0);
 sharp.cache(false);
 
+const webUrl = u => (/^https?:\/\/[^\s"<>]+$/i.test(u || '') ? u : '');
 const exists = file => access(file).then(() => true, () => false);
 const encodePath = rel => rel.split('/').map(encodeURIComponent).join('/');
 
@@ -111,6 +114,8 @@ async function mapLimit(items, limit, fn) {
 export async function build({ out = path.join(root, 'dist'), log = console.log } = {}) {
   const started = Date.now();
   const { packs, motifs } = await scan(assetsDir);
+  const content = normalizeContent(await readFile(path.join(root, CONTENT_FILE), 'utf8').then(JSON.parse, () => null));
+  const settings = resolveSettings(content.settings);
   const files = motifs.flatMap(m => m.files);
   const derived = await mapLimit(files, 3, derive);
   const metaOf = new Map(files.map((f, i) => [f, derived[i]]));
@@ -120,7 +125,6 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
   await mkdir(path.join(staging, 'img'), { recursive: true });
 
   // Site shell
-  await copyFile(path.join(root, 'index.html'), path.join(staging, 'index.html'));
   await copyFile(path.join(root, 'favicon.svg'), path.join(staging, 'favicon.svg'));
   await cp(path.join(root, 'src'), path.join(staging, 'src'), { recursive: true });
   await mkdir(path.join(staging, 'vendor'), { recursive: true });
@@ -137,17 +141,40 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
   }
 
   // Packs as ZIP with the originals
+  const tree = categoryTree(content.categories);
   const packOut = [];
   for (const pack of packs) {
     const own = motifs.filter(m => m.pack === pack.slug);
     const entries = own.flatMap(m => m.files).map(f => ({ file: f.abs, name: pack.id ? f.rel.slice(pack.id.length + 1) : f.rel }));
     const zip = `packs/${pack.slug}.zip`;
     const zipBytes = await writeZip(path.join(staging, zip), entries);
-    packOut.push({ slug: pack.slug, name: pack.name, count: own.length, files: entries.length, zip, zipBytes });
+    const meta = content.packs[pack.id || ''] || {};
+    const cover = (meta.cover && own.find(m => m.files.some(f => f.rel.endsWith('/' + meta.cover) || f.rel === meta.cover))) || own.find(m => m.files.some(f => { const d = metaOf.get(f); return d.width >= d.height; })) || own[0];
+    packOut.push({
+      slug: pack.slug, folder: pack.id, name: meta.title || pack.name, count: own.length, files: entries.length, zip, zipBytes,
+      cover: cover?.slug || '', category: tree.byId.has(meta.category) ? meta.category : '',
+      description: String(meta.description || ''), credits: Array.isArray(meta.credits) ? meta.credits.filter(c => c && c.name).map(c => ({ name: String(c.name), role: String(c.role || ''), url: webUrl(c.url), note: String(c.note || '') })) : [],
+      license: meta.license || '', licenseUrl: webUrl(meta.licenseUrl), source: meta.source || '',
+      layout: meta.layout || '', header: meta.header || '', captions: meta.captions || '', accent: /^#[0-9a-f]{6}$/i.test(meta.accent || '') ? meta.accent : '',
+      hidden: Boolean(meta.hidden), added: meta.added || '', order: Number(meta.order) || 0, tags: Array.isArray(meta.tags) ? meta.tags : [],
+    });
   }
+  packOut.sort((a, b) => a.order - b.order);
+  const categories = [...tree.byId.values()].filter(c => c.path).map(c => {
+    const ids = new Set(subtree(tree, c.id));
+    const inside = packOut.filter(p => ids.has(p.category) && !p.hidden);
+    return {
+      id: c.id, name: c.name, slug: c.slug || slugify(c.name), parent: tree.byId.has(c.parent) ? c.parent : '', path: c.path,
+      trail: c.trail, description: c.description || '', order: c.order ?? 0, accent: c.accent || '',
+      count: inside.reduce((n, p) => n + p.count, 0), packs: inside.length,
+      covers: [...new Set(inside.flatMap(p => [p.cover, ...motifs.filter(m => m.pack === p.slug).map(m => m.slug)]))].filter(Boolean).slice(0, 4),
+    };
+  });
 
   const manifest = {
     generated: new Date().toISOString(),
+    settings,
+    categories,
     packs: packOut,
     motifs: motifs.map(m => {
       const variants = m.files.map(f => {
@@ -164,6 +191,7 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
     }),
   };
   await writeFile(path.join(staging, 'manifest.json'), JSON.stringify(manifest));
+  await renderPages({ root, out: staging, manifest });
 
   await rm(out, { recursive: true, force: true });
   await rename(staging, out);

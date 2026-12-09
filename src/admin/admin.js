@@ -1,0 +1,916 @@
+// Admin panel at /admin. Not linked anywhere, noindex, and useless without a
+// GitHub token of the admin account: every write goes through the GitHub API
+// with that token, GitHub itself enforces the permissions.
+import {
+  REPO, ADMIN, CONTENT_FILE, IMAGE, SCHEMA, PACK_FIELDS, NAME_SCHEMES,
+  baseName, slugify, humanTitle, safeName, applyScheme, applyTitle, getPath, setPath, resolveSettings,
+  normalizeContent, categoryTree, newId, summarize,
+} from '../shared.js';
+import { GitHub, GitHubError, vault, TOKEN_URL, fileBase64 } from './github.js';
+
+if (window.top !== window.self) { document.documentElement.textContent = ''; throw new Error('Eingebettet nicht erlaubt'); }
+
+// ---------------------------------------------------------------- helpers
+const $ = (sel, root = document) => root.querySelector(sel);
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') Object.assign(el.style, v);
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k.startsWith('--')) el.style.setProperty(k, v);
+    else if (k === 'value' || k === 'checked' || k === 'selected') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...children.flat(Infinity).filter(c => c != null && c !== false));
+  return el;
+}
+const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
+const today = () => new Date().toISOString().slice(0, 10);
+const clone = o => JSON.parse(JSON.stringify(o));
+const ROOT_PACK = 'Sammlung';
+const packLabel = folder => folder || ROOT_PACK;
+const MB = 1024 * 1024;
+const LIMIT = 100 * MB;      // GitHub rejects files above 100 MB
+const SITE = location.origin;
+
+document.documentElement.dataset.theme = (() => { try { return localStorage.getItem('theme') || 'dark'; } catch { return 'dark'; } })();
+const app = $('#app');
+
+// ---------------------------------------------------------------- state
+let gh = null;
+let me = null;
+let base = null;      // { head, tree, content }
+let draft = null;     // content being edited
+let vfs = null;       // Map path → { sha?, size, file?, url?, text? }  files under assets/
+let texts = null;     // Map path → string (sources.json edits)
+let log = null;       // { list: [], settings: Set, packs: Map }
+let manifest = null;
+let thumbs = new Map(); // 'assets/…' → { thumb, title, slug }
+let view = 'home';
+let packFocus = null;
+let upload = null;
+let previewTimer = null;
+
+function freshLog() { return { list: [], settings: new Set(), packs: new Map(), cats: new Set() }; }
+const note = change => { log.list.push(change); renderBar(); };
+const notePack = (folder, key) => {
+  if (!log.packs.has(folder)) log.packs.set(folder, new Set());
+  log.packs.get(folder).add(key);
+  renderBar();
+};
+function changes() {
+  const out = [...log.list];
+  for (const [folder, keys] of log.packs) if (!out.some(c => c.type === 'pack-add' && c.folder === folder)) out.push({ type: 'pack-edit', pack: packLabel(folder), keys: [...keys] });
+  for (const name of log.cats) out.push({ type: 'category-edit', name });
+  if (log.settings.size) out.push({ type: 'settings', keys: [...log.settings] });
+  return out;
+}
+const dirty = () => changes().length > 0;
+
+// ---------------------------------------------------------------- login
+async function boot() {
+  const token = vault.session();
+  if (token) {
+    try { await signIn(token, {}); return; } catch (e) { vault.clear(); return loginView(e.message); }
+  }
+  loginView();
+}
+
+function loginView(error = '') {
+  const remembered = vault.has();
+  const tokenIn = h('input', { type: 'password', class: 'in', placeholder: 'github_pat_…', autocomplete: 'off', spellcheck: 'false' });
+  const remember = h('input', { type: 'checkbox' });
+  const pinIn = h('input', { type: 'password', class: 'in', placeholder: 'PIN, mindestens 6 Zeichen', autocomplete: 'new-password', inputmode: 'text' });
+  const pinRow = h('label', { class: 'f', hidden: true }, h('span', { class: 'f-l' }, 'PIN für dieses Gerät'), pinIn);
+  remember.addEventListener('change', () => { pinRow.hidden = !remember.checked; });
+  const msg = h('p', { class: 'login-msg' + (error ? ' err' : '') }, error);
+  const busy = async (btn, job) => {
+    btn.disabled = true; msg.className = 'login-msg'; msg.textContent = 'Prüfe Zugang bei GitHub …';
+    try { await job(); } catch (e) { msg.className = 'login-msg err'; msg.textContent = e.message; btn.disabled = false; }
+  };
+  const go = h('button', { class: 'btn btn-main', type: 'button', onclick: () => busy(go, async () => {
+    const token = tokenIn.value.trim();
+    if (!/^(github_pat_|ghp_|gho_)[A-Za-z0-9_]{20,}$/.test(token)) throw new Error('Das sieht nicht wie ein GitHub-Token aus.');
+    if (remember.checked && pinIn.value.length < 6) throw new Error('Die PIN braucht mindestens 6 Zeichen.');
+    await signIn(token, { remember: remember.checked, pin: pinIn.value });
+  }) }, 'Anmelden');
+  tokenIn.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
+
+  const quickPin = h('input', { type: 'password', class: 'in', placeholder: 'PIN', autocomplete: 'current-password' });
+  const quick = h('button', { class: 'btn btn-main', type: 'button', onclick: () => busy(quick, async () => {
+    const token = await vault.open(quickPin.value);
+    await signIn(token, {});
+  }) }, 'Entsperren');
+  quickPin.addEventListener('keydown', e => { if (e.key === 'Enter') quick.click(); });
+
+  app.replaceChildren(h('div', { class: 'login' },
+    h('div', { class: 'login-card' },
+      h('p', { class: 'login-kicker' }, 'Labtoso Wallpaper'),
+      h('h1', {}, 'Verwaltung'),
+      remembered ? h('div', { class: 'login-step' },
+        h('p', {}, 'Dieses Gerät ist gemerkt. PIN eingeben:'),
+        h('div', { class: 'row' }, quickPin, quick),
+        h('button', { type: 'button', class: 'lnk', onclick: () => { vault.clear(); loginView(); } }, 'Gemerkten Zugang löschen'),
+      ) : null,
+      h('div', { class: 'login-step' + (remembered ? ' muted' : '') },
+        h('p', { class: 'step-n' }, '1'),
+        h('div', {},
+          h('p', {}, 'Mit deinem GitHub-Konto einen Zugangsschlüssel erzeugen. Name, Ablauf und Rechte sind schon ausgefüllt.'),
+          h('p', { class: 'hint' }, 'Bei „Repository access“ „Only select repositories“ und ', h('b', {}, `${REPO.owner}/${REPO.name}`), ' wählen, dann „Generate token“.'),
+          h('a', { class: 'btn btn-gh', href: TOKEN_URL, target: '_blank', rel: 'noopener noreferrer' }, ghIcon(), 'Bei GitHub erzeugen'))),
+      h('div', { class: 'login-step' + (remembered ? ' muted' : '') },
+        h('p', { class: 'step-n' }, '2'),
+        h('div', { class: 'grow' },
+          h('label', { class: 'f' }, h('span', { class: 'f-l' }, 'Token einfügen'), tokenIn),
+          h('label', { class: 'chk' }, remember, h('span', {}, 'Auf diesem Gerät merken (verschlüsselt mit PIN)')),
+          pinRow,
+          go)),
+      msg,
+      h('p', { class: 'login-foot' }, `Nur das GitHub-Konto ${ADMIN.login} kommt hinein. Der Token bleibt in diesem Browser und geht nur an api.github.com.`))));
+  (remembered ? quickPin : tokenIn).focus();
+}
+
+function ghIcon() {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('aria-hidden', 'true'); s.classList.add('gh-i');
+  s.innerHTML = '<path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>';
+  return s;
+}
+
+async function signIn(token, { remember = false, pin = '' }) {
+  const client = new GitHub(token);
+  const { user } = await client.verify();
+  gh = client; me = user;
+  if (remember) await vault.save(token, pin);
+  vault.setSession(token);
+  await loadAll();
+  startIdle();
+  render();
+}
+
+function signOut(reason = '') {
+  sessionStorage.removeItem('wp-admin-token');
+  gh = null; me = null; base = null;
+  loginView(reason);
+}
+
+// Lock after 30 minutes without input.
+let idleTimer = null;
+function startIdle() {
+  const reset = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (!dirty()) signOut('Nach 30 Minuten ohne Eingabe abgemeldet.'); else reset(); }, 30 * 60 * 1000); };
+  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, reset, { passive: true });
+  reset();
+}
+
+addEventListener('beforeunload', e => { if (base && dirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---------------------------------------------------------------- data
+async function loadAll() {
+  const head = await gh.head();
+  const tree = await gh.tree(head.sha);
+  const text = await gh.readText(CONTENT_FILE);
+  let content;
+  try { content = normalizeContent(text ? JSON.parse(text) : null); }
+  catch { throw new Error(`${CONTENT_FILE} ist kein gültiges JSON.`); }
+  base = { head, tree, content };
+  draft = clone(content);
+  vfs = new Map(tree.filter(e => e.path.startsWith('assets/')).map(e => [e.path, { sha: e.sha, size: e.size }]));
+  texts = new Map();
+  log = freshLog();
+  upload = null;
+  try {
+    manifest = await fetch('/manifest.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null));
+  } catch { manifest = null; }
+  thumbs = new Map();
+  for (const m of manifest?.motifs || []) for (const v of m.variants) thumbs.set(decodeURIComponent(v.src), { thumb: '/' + v.thumb, title: m.title, slug: m.slug, w: v.width, h: v.height });
+}
+
+// Packs as they will be after publishing.
+function packs() {
+  const map = new Map();
+  for (const [path, f] of vfs) {
+    const rel = path.slice('assets/'.length);
+    const parts = rel.split('/');
+    if (parts.some(p => p.startsWith('.'))) continue;
+    const folder = parts.length > 1 ? parts[0] : '';
+    if (!map.has(folder)) map.set(folder, { folder, files: [] });
+    if (IMAGE.test(rel)) map.get(folder).files.push({ path, rel, name: parts.at(-1), ...f });
+  }
+  for (const folder of Object.keys(draft.packs)) if (!map.has(folder) && folder) map.set(folder, { folder, files: [] });
+  const list = [...map.values()].filter(p => p.files.length || draft.packs[p.folder]);
+  for (const p of list) {
+    p.meta = draft.packs[p.folder] || {};
+    p.name = p.meta.title || packLabel(p.folder);
+    p.slug = slugify(p.name);
+    const paths = new Set(p.files.map(f => f.path));
+    p.files = p.files.filter(f => !(/-thumb(?=\.[^.]+$)/i.test(f.path) && paths.has(f.path.replace(/-thumb(?=\.[^.]+$)/i, '-full'))));
+    const groups = new Map();
+    for (const f of p.files) {
+      const dir = f.path.slice(0, f.path.lastIndexOf('/'));
+      const key = `${dir}/${baseName(f.name).toLowerCase()}`;
+      if (!groups.has(key)) groups.set(key, { key, files: [] });
+      groups.get(key).files.push(f);
+    }
+    p.motifs = [...groups.values()].map(g => {
+      const known = g.files.map(f => thumbs.get(f.path)).find(Boolean);
+      const fresh = g.files.find(f => f.url);
+      return { ...g, title: g.title || known?.title || humanTitle(baseName(g.files[0].name), p.name), thumb: fresh?.url || known?.thumb || '', staged: Boolean(fresh) };
+    });
+    p.bytes = p.files.reduce((n, f) => n + (f.size || 0), 0);
+  }
+  return list.sort((a, b) => (a.meta.order ?? 0) - (b.meta.order ?? 0) || a.name.localeCompare(b.name, 'de'));
+}
+
+function tree() { return categoryTree(draft.categories); }
+function catOptions(withNone = true) {
+  const out = withNone ? [['', 'Ohne Ordner (Startseite)']] : [];
+  const walk = (list, depth) => list.forEach(c => { out.push([c.id, `${'— '.repeat(depth)}${c.name}`]); walk(c.children, depth + 1); });
+  walk(tree().roots, 0);
+  return out;
+}
+const catName = id => { const c = tree().byId.get(id); return c ? c.trail.map(t => t.name).join(' › ') : ''; };
+
+// ---------------------------------------------------------------- form bits
+const field = (label, control, hint) => h('label', { class: 'f' }, h('span', { class: 'f-l' }, label), control, hint ? h('span', { class: 'f-h' }, hint) : null);
+const input = (value, onInput, attrs = {}) => h('input', { class: 'in', value: value ?? '', oninput: e => onInput(e.target.value), ...attrs });
+const area = (value, onInput, attrs = {}) => h('textarea', { class: 'in', rows: 3, oninput: e => onInput(e.target.value), ...attrs }, value ?? '');
+function select(options, value, onChange, attrs = {}) {
+  return h('select', { class: 'in', onchange: e => onChange(e.target.value), ...attrs },
+    options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
+}
+function toggle(value, onChange, label) {
+  return h('label', { class: 'tg' }, h('input', { type: 'checkbox', checked: Boolean(value), onchange: e => onChange(e.target.checked) }), h('span', { class: 'tg-ui', 'aria-hidden': 'true' }), h('span', {}, label));
+}
+function choiceCards(options, value, onChange) {
+  const wrap = h('div', { class: 'choices', role: 'radiogroup' });
+  const draw = v => wrap.replaceChildren(...options.map(([val, label, desc]) => h('button', {
+    type: 'button', class: 'choice', role: 'radio', 'aria-checked': String(val === v),
+    onclick: () => { onChange(val); draw(val); },
+  }, h('span', { class: `choice-ill ill-${val || 'auto'}`, 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')), h('b', {}, label), desc ? h('small', {}, desc) : null)));
+  draw(value);
+  return wrap;
+}
+function colorField(value, onChange, allowEmpty = false) {
+  const text = h('input', { class: 'in in-hex', value: value || '', placeholder: allowEmpty ? 'Standard' : '#ff5b1f', maxlength: 7 });
+  const pick = h('input', { type: 'color', class: 'in-color', value: value || '#ff5b1f' });
+  pick.addEventListener('input', () => { text.value = pick.value; onChange(pick.value); });
+  text.addEventListener('change', () => {
+    const v = text.value.trim();
+    if (!v && allowEmpty) { onChange(''); return; }
+    if (/^#[0-9a-f]{6}$/i.test(v)) { pick.value = v; onChange(v.toLowerCase()); } else text.value = value || '';
+  });
+  return h('span', { class: 'color-f' }, pick, text,
+    h('span', { class: 'presets' }, ['#ff5b1f', '#e8b931', '#3fb27f', '#2f8fe0', '#8b5cf6', '#ec4899', '#ece8df'].map(c =>
+      h('button', { type: 'button', class: 'preset', '--c': c, title: c, onclick: () => { pick.value = c; text.value = c; onChange(c); } }))),
+    allowEmpty ? h('button', { type: 'button', class: 'lnk', onclick: () => { text.value = ''; onChange(''); } }, 'Standard') : null);
+}
+function toast(text, kind = '') {
+  const t = h('div', { class: `toast ${kind}` }, text);
+  document.body.append(t);
+  requestAnimationFrame(() => t.classList.add('in'));
+  setTimeout(() => { t.classList.remove('in'); setTimeout(() => t.remove(), 400); }, 3600);
+}
+
+// ---------------------------------------------------------------- shell
+const NAV = [
+  ['home', 'Übersicht', '◎'],
+  ['upload', 'Hochladen', '↑'],
+  ['packs', 'Packs', '▤'],
+  ['folders', 'Ordner', '▣'],
+  ['design', 'Design & Seite', '◆'],
+  ['history', 'Verlauf', '↺'],
+  ['security', 'Sicherheit', '⚿'],
+];
+
+function render() {
+  if (!base) return;
+  const main = h('main', { class: 'adm-main', id: 'main' });
+  app.replaceChildren(h('div', { class: 'adm-shell' },
+    h('aside', { class: 'adm-nav' },
+      h('a', { class: 'adm-logo', href: '/', target: '_blank', rel: 'noopener' }, h('b', {}, 'Labtoso'), h('span', {}, 'Verwaltung')),
+      h('nav', {}, NAV.map(([id, label, icon]) => h('button', {
+        type: 'button', class: 'nav-b', 'aria-current': String(view === id), onclick: () => go(id),
+      }, h('span', { class: 'nav-i', 'aria-hidden': 'true' }, icon), label))),
+      h('div', { class: 'me' },
+        h('img', { src: me.avatar_url + '&s=64', alt: '', width: 28, height: 28 }),
+        h('span', {}, me.login),
+        h('button', { type: 'button', class: 'lnk', onclick: () => { if (!dirty() || confirmDiscard()) signOut(); } }, 'Abmelden'))),
+    main,
+    h('div', { class: 'adm-bar', id: 'bar' })));
+  ({ home: viewHome, upload: viewUpload, packs: viewPacks, folders: viewFolders, design: viewDesign, history: viewHistory, security: viewSecurity })[view](main);
+  renderBar();
+}
+function go(id) { view = id; render(); scrollTo(0, 0); }
+const confirmDiscard = () => window.confirm('Nicht veröffentlichte Änderungen gehen verloren. Trotzdem fortfahren?');
+
+// The publish bar: pending changes, commit message, publish.
+function renderBar() {
+  const bar = $('#bar');
+  if (!bar) return;
+  const list = changes();
+  bar.hidden = !list.length;
+  if (!list.length) { bar.replaceChildren(); return; }
+  const auto = summarize(list);
+  const msg = h('input', { class: 'in', id: 'commit-msg', placeholder: `Automatisch: ${auto.split('\n')[0]}`, maxlength: 200, value: bar.querySelector('#commit-msg')?.value || '' });
+  const uploads = [...vfs.values()].filter(f => f.file);
+  const size = uploads.reduce((n, f) => n + f.size, 0);
+  bar.replaceChildren(
+    h('details', { class: 'bar-list' },
+      h('summary', {}, h('b', {}, `${list.length} ${list.length === 1 ? 'Änderung' : 'Änderungen'}`), uploads.length ? ` · ${uploads.length} Dateien, ${bytes(size)}` : ''),
+      h('ul', {}, auto.split('\n').filter(l => l.startsWith('- ') || !auto.includes('\n')).map(l => h('li', {}, l.replace(/^- /, ''))))),
+    h('label', { class: 'bar-msg' }, h('span', { class: 'visually-hidden' }, 'Beschreibung der Änderung'), msg),
+    h('button', { type: 'button', class: 'btn', onclick: () => { if (confirmDiscard()) { loadAll().then(render); } } }, 'Verwerfen'),
+    h('button', { type: 'button', class: 'btn btn-main', onclick: () => publish(msg.value.trim() || auto) }, 'Veröffentlichen'));
+}
+
+// ---------------------------------------------------------------- publish
+async function publish(message) {
+  const overlay = h('div', { class: 'overlay' });
+  const status = h('p', { class: 'ov-status' }, 'Bereite vor …');
+  const bar = h('div', { class: 'ov-bar' }, h('span'));
+  overlay.append(h('div', { class: 'ov-card' }, h('h2', {}, 'Veröffentlichen'), status, bar));
+  document.body.append(overlay);
+  const progress = p => { bar.firstChild.style.transform = `scaleX(${Math.max(0, Math.min(1, p))})`; };
+  try {
+    const baseMap = new Map(base.tree.filter(e => e.path.startsWith('assets/')).map(e => [e.path, e]));
+    const entries = [];
+    const uploads = [...vfs].filter(([, f]) => f.file);
+    let done = 0;
+    const total = uploads.reduce((n, [, f]) => n + f.size, 0) || 1;
+    let sent = 0;
+    const queue = [...uploads];
+    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
+      while (queue.length) {
+        const [path, f] = queue.shift();
+        status.textContent = `Lade Bilder hoch · ${done + 1} von ${uploads.length}`;
+        const blob = await gh.blob(await fileBase64(f.file));
+        f.sha = blob.sha;
+        done++; sent += f.size; progress(sent / total * 0.9);
+        status.textContent = `Lade Bilder hoch · ${done} von ${uploads.length}`;
+        void path;
+      }
+    }));
+    for (const [path, f] of vfs) {
+      if (texts.has(path)) continue;
+      const was = baseMap.get(path);
+      if (!was || was.sha !== f.sha) entries.push({ path, sha: f.sha });
+    }
+    for (const path of baseMap.keys()) if (!vfs.has(path)) entries.push({ path, sha: null });
+    for (const [path, text] of texts) if (vfs.has(path)) entries.push({ path, text });
+    const contentText = JSON.stringify(draft, null, 2) + '\n';
+    if (contentText !== JSON.stringify(base.content, null, 2) + '\n') entries.push({ path: CONTENT_FILE, text: contentText });
+    if (!entries.length) throw new Error('Keine Änderungen zum Veröffentlichen.');
+    status.textContent = 'Speichere in GitHub …';
+    const commit = await gh.commit(message, entries, base.head.sha);
+    progress(1);
+    status.replaceChildren('Gespeichert. Die Seite wird jetzt neu gebaut, das dauert meist 1 bis 3 Minuten.');
+    overlay.firstChild.append(h('div', { class: 'row' },
+      h('a', { class: 'btn', href: commit.html_url, target: '_blank', rel: 'noopener' }, 'Auf GitHub ansehen'),
+      h('button', { type: 'button', class: 'btn btn-main', onclick: () => { overlay.remove(); go('history'); } }, 'Build verfolgen')));
+    try { localStorage.removeItem('wp-preview'); } catch { /* ignore */ }
+    await loadAll();
+    render();
+  } catch (e) {
+    status.className = 'ov-status err';
+    status.textContent = e instanceof GitHubError && e.status === 409 ? e.message : `Fehler: ${e.message}`;
+    overlay.firstChild.append(h('button', { type: 'button', class: 'btn', onclick: () => overlay.remove() }, 'Schließen'));
+  }
+}
+
+// ---------------------------------------------------------------- views: home
+function viewHome(main) {
+  const list = packs();
+  const motifs = list.reduce((n, p) => n + p.motifs.length, 0);
+  const stats = [
+    ['Packs', list.length], ['Motive', motifs], ['Ordner', draft.categories.length],
+    ['Speicher', bytes(list.reduce((n, p) => n + p.bytes, 0))],
+  ];
+  const runs = h('div', { class: 'card' }, h('h3', {}, 'Letzte Builds'), h('p', { class: 'muted' }, 'Lade …'));
+  main.append(
+    h('header', { class: 'v-head' }, h('h1', {}, `Hallo ${me.name?.split(' ')[0] || me.login}`), h('p', { class: 'muted' }, 'Was möchtest du heute machen?')),
+    h('div', { class: 'stats' }, stats.map(([k, v]) => h('div', { class: 'stat' }, h('b', {}, String(v)), h('span', {}, k)))),
+    h('div', { class: 'quick' },
+      quickCard('Neues Pack', 'Mehrere Bilder als Pack mit Ordner, Credits und Look.', () => { upload = null; startUpload('new'); }),
+      quickCard('Bilder ergänzen', 'Bilder zu einem vorhandenen Pack hinzufügen.', () => { upload = null; startUpload('add'); }),
+      quickCard('Einzelbilder', 'Lose Bilder in die Sammlung legen.', () => { upload = null; startUpload('single'); }),
+      quickCard('Startseite & Design', 'Animation, Farben, Galerie, Ordner-Look.', () => go('design'))),
+    h('div', { class: 'cols' }, runs, recentCard()));
+  loadRuns(runs);
+}
+const quickCard = (title, text, onclick) => h('button', { type: 'button', class: 'qc', onclick }, h('b', {}, title), h('span', {}, text), h('i', { 'aria-hidden': 'true' }, '→'));
+
+function recentCard() {
+  const card = h('div', { class: 'card' }, h('h3', {}, 'Letzte Änderungen'), h('p', { class: 'muted' }, 'Lade …'));
+  gh.commits(6).then(list => card.replaceChildren(h('h3', {}, 'Letzte Änderungen'), h('ul', { class: 'log' }, list.map(c => h('li', {},
+    h('a', { href: c.html_url, target: '_blank', rel: 'noopener' }, c.commit.message.split('\n')[0]),
+    h('small', {}, new Date(c.commit.author.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))))))).catch(() => {});
+  return card;
+}
+
+const RUN = { success: ['ok', 'Online'], failure: ['bad', 'Fehlgeschlagen'], cancelled: ['', 'Abgebrochen'], in_progress: ['run', 'Baut …'], queued: ['run', 'Wartet …'] };
+async function loadRuns(card, poll = false) {
+  const draw = list => {
+    if (!card.isConnected) return false;
+    if (!list) { card.replaceChildren(h('h3', {}, 'Letzte Builds'), h('p', { class: 'muted' }, 'Für die Build-Anzeige braucht der Token „Actions: Read“.')); return false; }
+    card.replaceChildren(h('h3', {}, 'Letzte Builds'), h('ul', { class: 'log' }, list.map(r => {
+      const [cls, label] = RUN[r.conclusion || r.status] || ['', r.conclusion || r.status];
+      return h('li', {}, h('span', { class: `pill ${cls}` }, label),
+        h('a', { href: r.html_url, target: '_blank', rel: 'noopener' }, r.display_title),
+        h('small', {}, new Date(r.created_at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })));
+    })));
+    return list.some(r => r.status !== 'completed');
+  };
+  const running = draw(await gh.runs(5).catch(() => null));
+  if ((running || poll) && card.isConnected) setTimeout(() => loadRuns(card, false), 8000);
+}
+
+// ---------------------------------------------------------------- views: upload
+function startUpload(mode, folder = null) {
+  upload = {
+    mode, folder: folder ?? (mode === 'single' ? '' : null), items: [], scheme: '{name}', titleScheme: '', digits: 2,
+    meta: { title: '', category: '', description: '', credits: [], source: '', license: '', licenseUrl: '', layout: '', header: '', captions: '', accent: '', hidden: false, tags: [] },
+    name: '', featured: false, cover: null,
+  };
+  go('upload');
+}
+
+function viewUpload(main) {
+  if (!upload) startUpload('new');
+  const u = upload;
+  const list = packs();
+  main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Hochladen'),
+    h('div', { class: 'seg' }, [['new', 'Neues Pack'], ['add', 'Zu Pack hinzufügen'], ['single', 'Einzelbilder']].map(([m, l]) =>
+      h('button', { type: 'button', 'aria-pressed': String(u.mode === m), onclick: () => { u.mode = m; u.folder = m === 'single' ? '' : m === 'add' ? (u.folder || list.find(p => p.folder)?.folder || '') : null; render(); } }, l)))));
+
+  // 1 · files
+  const drop = h('label', { class: 'drop' },
+    h('input', { type: 'file', multiple: true, accept: 'image/*,.tif,.tiff,.avif', onchange: e => addFiles(e.target.files) }),
+    h('b', {}, 'Bilder hierher ziehen'), h('span', {}, 'oder klicken. JPG, PNG, WebP, AVIF, GIF, TIFF · bis 100 MB je Datei'));
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
+
+  const target = u.mode === 'add'
+    ? field('Ziel-Pack', select(list.filter(p => p.folder).map(p => [p.folder, `${p.name} · ${p.motifs.length} Motive`]), u.folder, v => { u.folder = v; render(); }))
+    : null;
+
+  main.append(section('1', 'Bilder', target, drop, u.items.length ? previewGrid(u) : null));
+
+  if (u.mode === 'new') {
+    const nameIn = input(u.name, v => { u.name = v; updateNames(); }, { placeholder: 'z. B. Minecraft Collectibles', maxlength: 60, required: true });
+    main.append(section('2', 'Pack', field('Name des Packs', nameIn, 'Wird auch der Ordnername im Repository.'), packFields(u.meta, () => {}, { isNew: true, u })));
+  } else if (u.mode === 'single') {
+    main.append(section('2', 'Ziel', h('p', { class: 'muted' }, `Die Bilder landen im Pack „${ROOT_PACK}“ (direkt in assets/).`)));
+  }
+
+  // naming
+  const customScheme = !NAME_SCHEMES.some(([s]) => s === u.scheme);
+  const schemeIn = input(u.scheme, v => { u.scheme = v || '{name}'; updateNames(); }, { placeholder: '{pack}-{nr}', hidden: !customScheme });
+  main.append(section(u.mode === 'new' ? '3' : '2', 'Benennung',
+    h('div', { class: 'grid2' },
+      field('Dateinamen', h('div', {}, select([...NAME_SCHEMES, ['custom', 'Eigenes Schema …']], customScheme ? 'custom' : u.scheme, v => {
+        if (v === 'custom') { schemeIn.hidden = false; schemeIn.focus(); return; }
+        schemeIn.hidden = true; u.scheme = v; updateNames();
+      }), schemeIn), 'Platzhalter: {pack} {nr} {name} {titel} {datum} {kategorie}. Größenangaben wie _3840x2160 hängen automatisch an, damit Desktop- und Handy-Version zusammenbleiben.'),
+      field('Bildtitel auf der Seite', input(u.titleScheme, v => { u.titleScheme = v; updateNames(); }, { placeholder: 'Automatisch aus dem Dateinamen' }), 'Leer lassen für automatische Titel, oder z. B. „{pack} #{nr}“. Titel lassen sich unten einzeln ändern.')),
+    h('div', { class: 'names', id: 'names' })));
+  updateNames();
+
+  const tooBig = u.items.some(i => i.file.size > LIMIT);
+  main.append(h('div', { class: 'actions', id: 'up-actions' },
+    tooBig ? h('p', { class: 'err' }, 'Dateien über 100 MB nimmt GitHub nicht an. Bitte entfernen oder verkleinern.') : null,
+    h('button', { type: 'button', class: 'btn', onclick: () => stage(false) }, 'Vormerken'),
+    h('button', { type: 'button', class: 'btn btn-main', onclick: () => stage(true) }, 'Jetzt veröffentlichen')));
+  syncReady();
+}
+
+function syncReady() {
+  const u = upload;
+  const box = $('#up-actions');
+  if (!u || !box) return;
+  const ready = u.items.length && (u.mode !== 'new' || u.name.trim()) && (u.mode !== 'add' || u.folder) && !u.items.some(i => i.file.size > LIMIT);
+  box.querySelectorAll('button').forEach(b => { b.disabled = !ready; });
+}
+
+const section = (n, title, ...children) => h('section', { class: 'sec' }, h('h2', {}, h('span', { class: 'sec-n' }, n), title), children);
+
+async function addFiles(fileList) {
+  const u = upload;
+  const files = [...fileList].filter(f => IMAGE.test(f.name));
+  for (const file of files) {
+    if (u.items.some(i => i.file.name === file.name && i.file.size === file.size)) continue;
+    const item = { file, url: URL.createObjectURL(file), w: 0, h: 0, title: '' };
+    try { const bmp = await createImageBitmap(file); item.w = bmp.width; item.h = bmp.height; bmp.close(); } catch { /* TIFF etc. */ }
+    u.items.push(item);
+  }
+  if (u.mode === 'new' && !u.name && files[0]?.webkitRelativePath) u.name = files[0].webkitRelativePath.split('/')[0];
+  render();
+}
+
+// Groups uploaded files into motifs (desktop + phone version = one motif).
+function uploadGroups(u) {
+  const groups = new Map();
+  for (const it of u.items) {
+    const key = baseName(it.file.name).toLowerCase();
+    if (!groups.has(key)) groups.set(key, { key, base: baseName(it.file.name), items: [] });
+    groups.get(key).items.push(it);
+  }
+  return [...groups.values()];
+}
+
+function plannedFiles(u) {
+  const list = packs();
+  const folder = u.mode === 'new' ? safeName(u.name) : u.folder || '';
+  const packName = u.mode === 'new' ? (u.name.trim() || 'Pack') : packLabel(folder);
+  const existing = list.find(p => p.folder === folder);
+  const startNr = (existing?.motifs.length || 0) + 1;
+  const dir = folder ? `assets/${folder}/` : 'assets/';
+  const used = new Set([...vfs.keys()].filter(p => p.startsWith(dir)).map(p => p.slice(dir.length).toLowerCase()));
+  const out = [];
+  uploadGroups(u).forEach((g, i) => {
+    const nr = startNr + i;
+    const ctx = { pack: packName, nr, name: g.base, title: g.items[0].title, date: today(), category: catName(u.meta.category).split(' › ').pop() || '', digits: u.digits };
+    const stem = u.scheme === '{name}' ? null : applyScheme(u.scheme, ctx);
+    const title = g.items[0].title || applyTitle(u.titleScheme, ctx);
+    g.items.forEach(it => {
+      const ext = it.file.name.split('.').pop().toLowerCase().replace('jpeg', 'jpg');
+      let name = stem ? `${stem}${it.w ? `_${it.w}x${it.h}` : ''}.${ext}` : safeName(it.file.name);
+      let k = 2;
+      const [s0, e0] = [name.replace(/\.[^.]+$/, ''), name.split('.').pop()];
+      while (used.has(name.toLowerCase())) name = `${s0}-${k++}.${e0}`;
+      used.add(name.toLowerCase());
+      out.push({ it, path: dir + name, name, title, group: g, first: it === g.items[0] });
+    });
+  });
+  return { folder, packName, dir, out };
+}
+
+function updateNames() {
+  const box = $('#names');
+  if (!box || !upload) return;
+  const { out } = plannedFiles(upload);
+  syncReady();
+  box.replaceChildren(...(out.length ? [h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Original'), h('th', {}, 'Wird zu'), h('th', {}, 'Titel'))),
+    h('tbody', {}, out.slice(0, 40).map(o => h('tr', {}, h('td', {}, o.it.file.name), h('td', { class: 'mono' }, o.path.replace(/^assets\//, '')), h('td', {}, o.first ? (o.title || h('span', { class: 'muted' }, 'automatisch')) : '↳ gleiche Motiv-Gruppe'))))),
+  out.length > 40 ? h('p', { class: 'muted' }, `… und ${out.length - 40} weitere`) : null].filter(Boolean) : [h('p', { class: 'muted' }, 'Noch keine Bilder gewählt.')]));
+}
+
+function previewGrid(u) {
+  const groups = uploadGroups(u);
+  return h('div', { class: 'pv' }, groups.map(g => h('div', { class: 'pv-g' + (u.cover === g.key ? ' is-cover' : '') },
+    h('div', { class: 'pv-imgs' }, g.items.map(it => h('figure', {},
+      h('img', { src: it.url, alt: '' }),
+      h('figcaption', { class: it.file.size > LIMIT ? 'err' : it.file.size > 50 * MB ? 'warn' : '' },
+        it.w ? `${it.w}×${it.h}` : '?', ' · ', bytes(it.file.size), it.w ? (it.w >= it.h ? ' · Desktop' : ' · Handy') : ''),
+      h('button', { type: 'button', class: 'x', title: 'Entfernen', onclick: () => { URL.revokeObjectURL(it.url); u.items.splice(u.items.indexOf(it), 1); render(); } }, '×')))),
+    h('input', { class: 'in in-sm', placeholder: 'Titel (optional)', value: g.items[0].title, oninput: e => { g.items[0].title = e.target.value; updateNames(); } }),
+    u.mode === 'new' ? h('button', { type: 'button', class: 'lnk', onclick: () => { u.cover = g.key; render(); } }, u.cover === g.key ? '★ Cover' : '☆ Als Cover') : null)));
+}
+
+async function stage(now) {
+  const u = upload;
+  const { folder, packName, out } = plannedFiles(u);
+  if (u.mode === 'new') {
+    if (!folder) { toast('Bitte einen Namen für das Pack eingeben.', 'err'); return; }
+    if (packs().some(p => p.folder.toLowerCase() === folder.toLowerCase())) { toast(`Ein Pack „${folder}“ gibt es schon. Wähle „Zu Pack hinzufügen“.`, 'err'); return; }
+  }
+  for (const o of out) vfs.set(o.path, { file: o.it.file, size: o.it.file.size, url: o.it.url, sha: null });
+  const titled = out.filter(o => o.first && o.title);
+  if (titled.length) await editSources(folder, s => { for (const o of titled) s[o.path.slice(o.path.lastIndexOf('/') + 1)] = { ...(s[o.name] || {}), title: o.title }; });
+  const motifCount = uploadGroups(u).length;
+  if (u.mode === 'new') {
+    const meta = { ...clone(u.meta), added: today() };
+    if (u.cover) meta.cover = out.find(o => o.group.key === u.cover && o.first)?.name || '';
+    meta.credits = (meta.credits || []).filter(c => c.name);
+    for (const k of Object.keys(meta)) if (meta[k] === '' || (Array.isArray(meta[k]) && !meta[k].length)) delete meta[k];
+    meta.added = today();
+    draft.packs[folder] = meta;
+    if (u.featured) { setPath(draft.settings, 'home.featured', slugify(packName)); log.settings.add('Hervorgehobenes Pack'); }
+    note({ type: 'pack-add', folder, pack: packName, count: motifCount, category: catName(meta.category) });
+  } else {
+    note({ type: 'images-add', pack: packName, count: motifCount });
+  }
+  upload = null;
+  if (now) { publish($('#commit-msg')?.value.trim() || summarize(changes())); return; }
+  toast(`${motifCount} ${motifCount === 1 ? 'Motiv' : 'Motive'} vorgemerkt. Unten veröffentlichen, wenn alles fertig ist.`);
+  packFocus = folder;
+  go('packs');
+}
+
+// sources.json in a pack folder: titles and per-image credits.
+async function editSources(folder, fn) {
+  const path = folder ? `assets/${folder}/sources.json` : 'assets/sources.json';
+  let data = {};
+  if (texts.has(path)) data = JSON.parse(texts.get(path));
+  else if (vfs.get(path)?.sha) { try { data = JSON.parse(await gh.blobText(vfs.get(path).sha)); } catch { data = {}; } }
+  fn(data);
+  texts.set(path, JSON.stringify(data, null, 2) + '\n');
+  vfs.set(path, { ...(vfs.get(path) || {}), text: true, size: 0 });
+}
+
+// ---------------------------------------------------------------- pack fields (upload + edit)
+function packFields(meta, onChange, { isNew = false, u = null, slug = '' } = {}) {
+  const set = (key, label) => v => { meta[key] = v; onChange(key, label); };
+  const credits = h('div', { class: 'credits-ed' });
+  const drawCredits = () => {
+    meta.credits ||= [];
+    credits.replaceChildren(
+      ...meta.credits.map((c, i) => h('div', { class: 'cred-row' },
+        select(PACK_FIELDS.roles.map(r => [r, r]), c.role || 'Künstler', v => { c.role = v; onChange('credits', 'Credits'); }),
+        input(c.name, v => { c.name = v; onChange('credits', 'Credits'); }, { placeholder: 'Name', maxlength: 80 }),
+        input(c.url, v => { c.url = v; onChange('credits', 'Credits'); }, { placeholder: 'Link (optional)', type: 'url' }),
+        input(c.note, v => { c.note = v; onChange('credits', 'Credits'); }, { placeholder: 'Notiz, z. B. „Motive 1–4“' }),
+        h('button', { type: 'button', class: 'x', title: 'Entfernen', onclick: () => { meta.credits.splice(i, 1); onChange('credits', 'Credits'); drawCredits(); } }, '×'))),
+      h('button', { type: 'button', class: 'lnk', onclick: () => { meta.credits.push({ role: 'Künstler', name: '', url: '' }); drawCredits(); } }, '+ Credit hinzufügen'));
+  };
+  drawCredits();
+
+  const catSel = h('div', { class: 'cat-pick' });
+  const drawCat = () => {
+    const newName = h('input', { class: 'in', placeholder: 'Neuer Ordner, z. B. Collectibles' });
+    const parent = select(catOptions(true).map(([v, l]) => [v, v ? `in ${l.replace(/^(— )+/, '')}` : 'oberste Ebene']), meta.category || '', () => {});
+    const adder = h('div', { class: 'row cat-new', hidden: true }, newName, parent,
+      h('button', { type: 'button', class: 'btn', onclick: () => {
+        const name = newName.value.trim();
+        if (!name) return;
+        const id = newId(parent.value ? `${parent.value}-${name}` : name, new Set(draft.categories.map(c => c.id)));
+        draft.categories.push({ id, name, slug: slugify(name), parent: parent.value, description: '', order: draft.categories.length });
+        note({ type: 'category-add', name });
+        meta.category = id; onChange('category', 'Ordner'); drawCat();
+      } }, 'Anlegen'));
+    catSel.replaceChildren(h('div', { class: 'row' },
+      select(catOptions(true), meta.category || '', set('category', 'Ordner')),
+      h('button', { type: 'button', class: 'btn', onclick: () => { adder.hidden = !adder.hidden; if (!adder.hidden) newName.focus(); } }, '+ Neuer Ordner')), adder);
+  };
+  drawCat();
+
+  const tagsIn = input((meta.tags || []).join(', '), v => { meta.tags = v.split(',').map(t => t.trim()).filter(Boolean); onChange('tags', 'Tags'); }, { placeholder: 'gemütlich, winter, pixel' });
+  const lic = select(PACK_FIELDS.licenses.map(l => [l, l || '–']), meta.license || '', set('license', 'Lizenz'));
+
+  return h('div', { class: 'pack-fields' },
+    h('div', { class: 'grid2' },
+      field('Ordner auf der Seite', catSel, 'Unterordner wie Minecraft › Collectibles werden auf der Seite als verschachtelte Ordner angezeigt.'),
+      isNew ? null : field('Angezeigter Name', input(meta.title, set('title', 'Name'), { placeholder: 'Wie Ordnername' })),
+      field('Tags für die Suche', tagsIn)),
+    field('Beschreibung', area(meta.description, set('description', 'Beschreibung'), { maxlength: 600, placeholder: 'Ein, zwei Sätze für die Pack-Seite.' })),
+    h('h3', { class: 'sub-h' }, 'Credits & Herkunft'),
+    credits,
+    h('div', { class: 'grid2' },
+      field('Woher stammen die Bilder?', input(meta.source, set('source', 'Quelle'), { placeholder: 'Link oder z. B. „Eigene Screenshots“' })),
+      field('Lizenz', lic),
+      field('Lizenz-Link', input(meta.licenseUrl, set('licenseUrl', 'Lizenz'), { type: 'url', placeholder: 'https://…' }))),
+    h('h3', { class: 'sub-h' }, 'Aussehen des Packs'),
+    field('Kopfbereich der Pack-Seite', choiceCards(PACK_FIELDS.header.map(([v, l]) => [v, l, v ? '' : 'Standard']), meta.header || '', set('header', 'Kopfbereich'))),
+    field('Bilder anzeigen als', choiceCards(PACK_FIELDS.layout.map(([v, l]) => [v, l, v ? '' : 'Standard']), meta.layout || '', set('layout', 'Galerie'))),
+    h('div', { class: 'grid2' },
+      field('Bildtitel', select(PACK_FIELDS.captions, meta.captions || '', set('captions', 'Bildtitel'))),
+      field('Eigene Akzentfarbe', colorField(meta.accent || '', set('accent', 'Akzentfarbe'), true))),
+    h('div', { class: 'toggles' },
+      toggle(meta.hidden, set('hidden', 'Sichtbarkeit'), 'Nicht gelistet: nur per Link erreichbar'),
+      u ? toggle(u.featured, v => { u.featured = v; }, 'Auf der Startseite hervorheben')
+        : toggle(getPath(draft.settings, 'home.featured') === slug, v => { setPath(draft.settings, 'home.featured', v ? slug : ''); log.settings.add('Hervorgehobenes Pack'); renderBar(); }, 'Auf der Startseite hervorheben')));
+}
+
+// ---------------------------------------------------------------- views: packs
+function viewPacks(main) {
+  const list = packs();
+  const current = list.find(p => p.folder === packFocus);
+  main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Packs'),
+    h('button', { type: 'button', class: 'btn btn-main', onclick: () => startUpload('new') }, '+ Neues Pack')));
+  if (!current) {
+    main.append(h('div', { class: 'pack-list' }, list.map(p => h('button', { type: 'button', class: 'pl', onclick: () => { packFocus = p.folder; render(); } },
+      h('span', { class: 'pl-img' }, p.motifs[0]?.thumb ? h('img', { src: (p.motifs.find(m => m.files.some(f => f.name === p.meta.cover)) || p.motifs[0]).thumb, alt: '' }) : null),
+      h('b', {}, p.name, p.meta.hidden ? h('span', { class: 'pill' }, 'versteckt') : null, p.motifs.some(m => m.staged) ? h('span', { class: 'pill run' }, 'neu') : null),
+      h('small', {}, `${p.motifs.length} Motive · ${catName(p.meta.category) || 'ohne Ordner'}`)))));
+    return;
+  }
+  const p = current;
+  const meta = draft.packs[p.folder] ||= {};
+  main.append(h('div', { class: 'crumb' }, h('button', { type: 'button', class: 'lnk', onclick: () => { packFocus = null; render(); } }, '← Alle Packs')),
+    h('div', { class: 'pack-top' },
+      h('h2', {}, p.name),
+      h('div', { class: 'row' },
+        h('a', { class: 'btn', href: `/pack/${p.slug}/`, target: '_blank', rel: 'noopener' }, 'Seite ansehen'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { startUpload('add', p.folder); } }, '+ Bilder'),
+        p.folder ? h('button', { type: 'button', class: 'btn', onclick: () => renamePack(p) }, 'Ordner umbenennen') : null,
+        h('button', { type: 'button', class: 'btn btn-danger', onclick: () => deletePack(p) }, 'Pack löschen'))));
+  main.append(section('A', 'Angaben', packFields(meta, (key, label) => { notePack(p.folder, label); }, { slug: p.slug })));
+  main.append(section('B', `Bilder · ${p.motifs.length}`, h('div', { class: 'motifs' }, p.motifs.map(m => motifCard(p, m)))));
+}
+
+function motifCard(p, m) {
+  const meta = draft.packs[p.folder] ||= {};
+  const isCover = m.files.some(f => f.name === meta.cover);
+  const titleIn = h('input', { class: 'in in-sm', value: m.title, onchange: async e => {
+    const title = e.target.value.trim();
+    await editSources(p.folder, s => { const key = m.files[0].rel.split('/').slice(p.folder ? 1 : 0).join('/'); s[key] = { ...(s[key] || {}), title }; if (!title) delete s[key].title; });
+    m.title = title;
+    notePack(p.folder, 'Bildtitel');
+  } });
+  return h('div', { class: 'mc' + (isCover ? ' is-cover' : '') + (m.staged ? ' is-new' : '') },
+    h('div', { class: 'mc-img' }, m.thumb ? h('img', { src: m.thumb, alt: '', loading: 'lazy' }) : h('span', { class: 'muted' }, 'Vorschau nach dem Build')),
+    titleIn,
+    h('small', { class: 'muted' }, m.files.map(f => f.name).join(' · ')),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'lnk', onclick: () => { meta.cover = m.files[0].name; notePack(p.folder, 'Cover'); render(); } }, isCover ? '★ Cover' : '☆ Cover'),
+      h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => {
+        if (!window.confirm(`„${m.title}“ (${m.files.length} ${m.files.length === 1 ? 'Datei' : 'Dateien'}) entfernen?`)) return;
+        for (const f of m.files) vfs.delete(f.path);
+        note({ type: 'images-remove', pack: p.name, count: 1 });
+        render();
+      } }, 'Entfernen')));
+}
+
+function renamePack(p) {
+  const name = safeName(window.prompt('Neuer Ordnername für das Pack:', p.folder) || '');
+  if (!name || name === p.folder) return;
+  if (packs().some(x => x.folder.toLowerCase() === name.toLowerCase())) { toast('Diesen Namen gibt es schon.', 'err'); return; }
+  for (const [path, f] of [...vfs]) {
+    if (!path.startsWith(`assets/${p.folder}/`)) continue;
+    const to = `assets/${name}/` + path.slice(`assets/${p.folder}/`.length);
+    vfs.delete(path); vfs.set(to, f);
+    if (texts.has(path)) { texts.set(to, texts.get(path)); texts.delete(path); }
+  }
+  draft.packs[name] = draft.packs[p.folder] || {};
+  delete draft.packs[p.folder];
+  const oldSlug = slugify(p.name);
+  if (getPath(draft.settings, 'home.featured') === oldSlug && !draft.packs[name].title) setPath(draft.settings, 'home.featured', slugify(name));
+  note({ type: 'pack-rename', from: p.folder, to: name });
+  packFocus = name;
+  render();
+}
+
+function deletePack(p) {
+  const typed = window.prompt(`Zum Löschen den Namen eintippen: ${packLabel(p.folder)}\n\n${p.files.length} Dateien werden aus dem Repository entfernt (in der Git-Historie bleiben sie erhalten).`);
+  if (typed !== packLabel(p.folder)) { if (typed != null) toast('Name stimmt nicht, nichts gelöscht.', 'err'); return; }
+  const prefix = p.folder ? `assets/${p.folder}/` : 'assets/';
+  for (const path of [...vfs.keys()]) {
+    const inside = p.folder ? path.startsWith(prefix) : !path.slice(7).includes('/');
+    if (inside) { vfs.delete(path); texts.delete(path); }
+  }
+  delete draft.packs[p.folder];
+  log.packs.delete(p.folder);
+  note({ type: 'pack-remove', pack: p.name });
+  packFocus = null;
+  render();
+}
+
+// ---------------------------------------------------------------- views: folders
+function viewFolders(main) {
+  const t = tree();
+  const list = packs();
+  const nameIn = h('input', { class: 'in', placeholder: 'Name, z. B. Minecraft' });
+  const parentSel = select(catOptions(true).map(([v, l]) => [v, v ? l : 'Oberste Ebene']), '', () => {});
+  const add = () => {
+    const name = nameIn.value.trim();
+    if (!name) return;
+    const id = newId(parentSel.value ? `${parentSel.value}-${name}` : name, new Set(draft.categories.map(c => c.id)));
+    draft.categories.push({ id, name, slug: slugify(name), parent: parentSel.value, description: '', order: draft.categories.filter(c => c.parent === parentSel.value).length });
+    note({ type: 'category-add', name });
+    render();
+  };
+  nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  main.append(
+    h('header', { class: 'v-head' }, h('h1', {}, 'Ordner'), h('p', { class: 'muted' }, 'Ordner und Unterordner gliedern die Packs auf der Seite. Jeder Ordner bekommt eine eigene Seite unter /kategorie/…')),
+    h('div', { class: 'card row' }, nameIn, parentSel, h('button', { type: 'button', class: 'btn btn-main', onclick: add }, 'Ordner anlegen')));
+  const rows = [];
+  const walk = (nodes, depth) => nodes.forEach((c, i) => {
+    const raw = draft.categories.find(x => x.id === c.id);
+    const inside = list.filter(p => p.meta.category === c.id);
+    const mark = () => { log.cats.add(raw.name); renderBar(); };
+    const move = dir => {
+      const sib = nodes[i + dir];
+      if (!sib) return;
+      nodes.forEach((n, k) => { draft.categories.find(x => x.id === n.id).order = k; });
+      const a = draft.categories.find(x => x.id === sib.id);
+      [raw.order, a.order] = [a.order, raw.order];
+      mark(); render();
+    };
+    rows.push(h('div', { class: 'cat', style: { '--d': depth } },
+      h('div', { class: 'cat-main' },
+        h('span', { class: 'cat-ico', 'aria-hidden': 'true' }, depth ? '└' : '▣'),
+        h('input', { class: 'in cat-name', value: raw.name, onchange: e => { const v = e.target.value.trim(); if (v) { raw.name = v; mark(); render(); } } }),
+        h('span', { class: 'muted mono' }, `/kategorie/${c.path}/`),
+        h('span', { class: 'pill' }, `${inside.length} Packs`),
+        h('button', { type: 'button', class: 'lnk', title: 'Nach oben', onclick: () => move(-1) }, '↑'),
+        h('button', { type: 'button', class: 'lnk', title: 'Nach unten', onclick: () => move(1) }, '↓'),
+        h('button', { type: 'button', class: 'lnk', onclick: e => e.target.closest('.cat').classList.toggle('open') }, 'Bearbeiten'),
+        h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => removeCat(raw, c) }, 'Löschen')),
+      h('div', { class: 'cat-more grid2' },
+        field('Übergeordneter Ordner', select(catOptions(true).filter(([v]) => v !== c.id && !subtreeIds(c).includes(v)).map(([v, l]) => [v, v ? l : 'Oberste Ebene']), raw.parent || '', v => { raw.parent = v; mark(); render(); })),
+        field('Adresse', input(raw.slug || slugify(raw.name), v => { raw.slug = slugify(v); mark(); }, { placeholder: 'minecraft' })),
+        field('Beschreibung', area(raw.description, v => { raw.description = v; mark(); })),
+        field('Akzentfarbe', colorField(raw.accent || '', v => { raw.accent = v; mark(); }, true)))));
+    walk(c.children, depth + 1);
+  });
+  walk(t.roots, 0);
+  main.append(h('div', { class: 'cats' }, rows.length ? rows : h('p', { class: 'muted' }, 'Noch keine Ordner. Packs ohne Ordner erscheinen direkt auf der Startseite.')));
+}
+const subtreeIds = c => [c.id, ...c.children.flatMap(subtreeIds)];
+
+function removeCat(raw, node) {
+  const parent = raw.parent || '';
+  const inside = packs().filter(p => subtreeIds(node).includes(p.meta.category)).length;
+  if (!window.confirm(`Ordner „${raw.name}“ löschen?${node.children.length || inside ? `\nUnterordner und ${inside} Packs wandern eine Ebene nach oben.` : ''}`)) return;
+  for (const c of draft.categories) if (c.parent === raw.id) c.parent = parent;
+  for (const m of Object.values(draft.packs)) if (m.category === raw.id) m.category = parent;
+  draft.categories = draft.categories.filter(c => c.id !== raw.id);
+  note({ type: 'category-remove', name: raw.name });
+  render();
+}
+
+// ---------------------------------------------------------------- views: design
+function viewDesign(main) {
+  const settings = resolveSettings(draft.settings);
+  const list = packs();
+  const frame = h('iframe', { class: 'pv-frame', title: 'Vorschau', src: '/?vorschau', loading: 'lazy' });
+  const pageSel = select([['/', 'Startseite'], ...list.map(p => [`/pack/${p.slug}/`, `Pack: ${p.name}`]), ...[...tree().byId.values()].map(c => [`/kategorie/${c.path}/`, `Ordner: ${c.name}`])], '/', v => { frame.dataset.path = v; refresh(true); });
+  const refresh = (immediate = false) => {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      try { localStorage.setItem('wp-preview', JSON.stringify({ settings: resolveSettings(draft.settings), packs: previewPacks() })); } catch { /* quota */ }
+      frame.src = `${frame.dataset.path || '/'}?vorschau&t=${Date.now()}`;
+    }, immediate ? 0 : 700);
+  };
+  const set = f => v => {
+    setPath(draft.settings, f.key, v);
+    log.settings.add(f.label);
+    renderBar(); refresh();
+  };
+  const groups = SCHEMA.map(g => h('section', { class: 'sec sec-set' }, h('h2', {}, h('span', { class: 'sec-n' }, g.icon), g.group),
+    g.items.map(f => control(f, getPath(settings, f.key), set(f), list))));
+  const device = h('div', { class: 'seg' }, [['desk', 'Desktop'], ['phone', 'Handy']].map(([d, l]) => h('button', {
+    type: 'button', 'aria-pressed': String(d === 'desk'), onclick: e => { device.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); frame.parentElement.dataset.device = d; },
+  }, l)));
+  main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Design & Seite'), h('p', { class: 'muted' }, 'Änderungen erscheinen sofort in der Vorschau rechts. Live geht erst, was du unten veröffentlichst.')),
+    h('div', { class: 'design' },
+      h('div', { class: 'design-form' }, groups,
+        h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => { if (window.confirm('Alle Einstellungen auf Standard zurücksetzen?')) { draft.settings = {}; log.settings.add('alles zurückgesetzt'); render(); } } }, 'Alles auf Standard')),
+      h('div', { class: 'design-pv' }, h('div', { class: 'row' }, pageSel, device, h('button', { type: 'button', class: 'btn', onclick: () => refresh(true) }, '↻')), h('div', { class: 'pv-wrap', 'data-device': 'desk' }, frame))));
+  refresh(true);
+}
+
+function previewPacks() {
+  const out = {};
+  for (const p of packs()) {
+    const m = p.meta;
+    out[slugify(packLabel(p.folder))] = {
+      ...(m.title ? { name: m.title } : {}), description: m.description || '', credits: (m.credits || []).filter(c => c.name),
+      layout: m.layout || '', header: m.header || '', captions: m.captions || '', accent: m.accent || '', source: m.source || '', license: m.license || '', licenseUrl: m.licenseUrl || '',
+    };
+  }
+  return out;
+}
+
+function control(f, value, onChange, list) {
+  let c;
+  switch (f.type) {
+    case 'choice': c = f.options.some(o => o[2]) || f.key === 'intro.style' ? choiceCards(f.options, value, onChange) : h('div', { class: 'seg' }, f.options.map(([v, l]) => h('button', {
+      type: 'button', 'aria-pressed': String(v === value), onclick: e => { e.currentTarget.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); onChange(v); },
+    }, l))); break;
+    case 'toggle': return h('div', { class: 'f' }, toggle(value, onChange, f.label));
+    case 'range': {
+      const out = h('output', { class: 'mono' }, `${value}${f.unit || ''}`);
+      c = h('div', { class: 'row' }, h('input', { type: 'range', min: f.min, max: f.max, step: f.step, value: String(value), oninput: e => { out.textContent = `${e.target.value}${f.unit || ''}`; onChange(Number(e.target.value)); } }), out);
+      break;
+    }
+    case 'number': c = input(value, v => onChange(Number(v)), { type: 'number', min: f.min, max: f.max }); break;
+    case 'color': c = colorField(value, onChange); break;
+    case 'textarea': c = area(value, onChange, { maxlength: f.max }); break;
+    case 'pack': c = select([['', 'Keins'], ...list.map(p => [p.slug, p.name])], value, onChange); break;
+    case 'url': c = input(value, onChange, { type: 'url', placeholder: 'https://… oder /pack/…' }); break;
+    default: c = input(value, onChange, { maxlength: f.max });
+  }
+  return field(f.label, c, f.hint);
+}
+
+// ---------------------------------------------------------------- views: history
+function viewHistory(main) {
+  const runs = h('div', { class: 'card' }, h('h3', {}, 'Builds'), h('p', { class: 'muted' }, 'Lade …'));
+  main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Verlauf'), h('p', { class: 'muted' }, 'Jede Veröffentlichung ist ein Commit. Alte Stände bleiben in GitHub erhalten.')),
+    h('div', { class: 'cols' }, runs, recentCard()));
+  loadRuns(runs, true);
+}
+
+// ---------------------------------------------------------------- views: security
+function viewSecurity(main) {
+  const exp = gh.expires ? new Date(gh.expires.replace(' UTC', 'Z').replace(' ', 'T')) : null;
+  const days = exp && !Number.isNaN(+exp) ? Math.round((exp - Date.now()) / 864e5) : null;
+  main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Sicherheit')),
+    h('div', { class: 'card sec-list' },
+      row('Angemeldet als', h('span', { class: 'row' }, h('img', { src: me.avatar_url + '&s=48', alt: '', width: 24, height: 24, class: 'av' }), `${me.login} (ID ${me.id})`)),
+      row('Zugang geprüft', 'GitHub-Konto-ID und Schreibrecht auf das Repository, bei jeder Anmeldung'),
+      row('Token läuft ab', days == null ? 'unbekannt' : days < 0 ? 'abgelaufen' : `in ${days} Tagen (${exp.toLocaleDateString('de-DE')})`),
+      row('Token-Art', gh.scopes != null ? h('span', { class: 'warn' }, `Klassischer Token mit Rechten „${gh.scopes || 'keine'}“. Besser: Fine-grained Token nur für dieses Repository.`) : 'Fine-grained, nur für dieses Repository'),
+      row('Dieses Gerät', vault.has() ? 'gemerkt, Token mit PIN verschlüsselt' : 'nicht gemerkt, Token verschwindet beim Schließen des Tabs'),
+      row('Automatisch sperren', 'nach 30 Minuten ohne Eingabe')),
+    h('div', { class: 'row' },
+      vault.has() ? h('button', { type: 'button', class: 'btn', onclick: () => { vault.clear(); vault.setSession(gh.token); toast('Gemerkter Zugang gelöscht.'); render(); } }, 'Gemerkten Zugang löschen') : null,
+      h('a', { class: 'btn', href: 'https://github.com/settings/personal-access-tokens', target: '_blank', rel: 'noopener noreferrer' }, 'Token bei GitHub verwalten oder widerrufen'),
+      h('a', { class: 'btn', href: TOKEN_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Neuen Token erzeugen')));
+}
+const row = (k, v) => h('div', { class: 'kv' }, h('span', { class: 'muted' }, k), h('span', {}, v));
+
+boot().catch(e => loginView(e.message));

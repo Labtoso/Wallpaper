@@ -6,7 +6,7 @@ const { gsap, ScrollTrigger } = window;
 const BEAT = 2.4;                                         // seconds between steps
 const RATIOS = [1.25, 0.7, 1.05, 1.45, 0.8, 1.15, 0.62, 1.3];   // tile height / width per column
 
-export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced }) {
+export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
 
   const wall = document.createElement('div');
@@ -97,7 +97,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
         gsap.to(col, { off: `+=${col.dir * col.pitch}`, duration: 1.05, ease: 'expo.inOut', delay: i * 0.07 });
       });
     }
-    beat = gsap.delayedCall(BEAT, step);
+    beat = gsap.delayedCall(BEAT / speed, step);
   }
 
   // ---------------------------------------------------------------- entrances
@@ -210,7 +210,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   shuffleButton.addEventListener('click', () => { pending = {}; run(); });
   pending = {};
   run();
-  if (!reduced.matches) beat = gsap.delayedCall(BEAT + 1.2, step);
+  if (!reduced.matches) beat = gsap.delayedCall(BEAT / speed + 1.2, step);
 
   return { show(list) { if (list.length) { pending = { list }; run(); } } };
 }
