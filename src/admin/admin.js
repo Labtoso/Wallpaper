@@ -168,7 +168,7 @@ async function loadAll() {
   log = freshLog();
   upload = null;
   try {
-    manifest = await fetch('/manifest.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null));
+    manifest = await fetch(`/manifest.json?t=${Date.now()}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null));
   } catch { manifest = null; }
   thumbs = new Map();
   for (const m of manifest?.motifs || []) for (const v of m.variants) thumbs.set(decodeURIComponent(v.src), { thumb: '/' + v.thumb, title: m.title, slug: m.slug, w: v.width, h: v.height });
@@ -263,6 +263,7 @@ function toast(text, kind = '') {
 }
 
 // ---------------------------------------------------------------- shell
+const SHORT = { home: 'Start', upload: 'Upload', design: 'Design', security: 'Schutz' };
 const NAV = [
   ['home', 'Übersicht', '◎'],
   ['upload', 'Hochladen', '↑'],
@@ -281,7 +282,7 @@ function render() {
       h('a', { class: 'adm-logo', href: '/', target: '_blank', rel: 'noopener' }, h('b', {}, 'Labtoso'), h('span', {}, 'Verwaltung')),
       h('nav', {}, NAV.map(([id, label, icon]) => h('button', {
         type: 'button', class: 'nav-b', 'aria-current': String(view === id), onclick: () => go(id),
-      }, h('span', { class: 'nav-i', 'aria-hidden': 'true' }, icon), label))),
+      }, h('span', { class: 'nav-i', 'aria-hidden': 'true' }, icon), h('span', { class: 'nav-l' }, innerWidth <= 960 ? (SHORT[id] || label) : label)))),
       h('div', { class: 'me' },
         h('img', { src: me.avatar_url + '&s=64', alt: '', width: 28, height: 28 }),
         h('span', {}, me.login),
@@ -376,7 +377,7 @@ function viewHome(main) {
     ['Packs', list.length], ['Motive', motifs], ['Ordner', draft.categories.length],
     ['Speicher', bytes(list.reduce((n, p) => n + p.bytes, 0))],
   ];
-  const runs = h('div', { class: 'card' }, h('h3', {}, 'Letzte Builds'), h('p', { class: 'muted' }, 'Lade …'));
+  const runs = h('div', { class: 'box' }, h('h3', {}, 'Letzte Builds'), h('p', { class: 'muted' }, 'Lade …'));
   main.append(
     h('header', { class: 'v-head' }, h('h1', {}, `Hallo ${me.name?.split(' ')[0] || me.login}`), h('p', { class: 'muted' }, 'Was möchtest du heute machen?')),
     h('div', { class: 'stats' }, stats.map(([k, v]) => h('div', { class: 'stat' }, h('b', {}, String(v)), h('span', {}, k)))),
@@ -391,7 +392,7 @@ function viewHome(main) {
 const quickCard = (title, text, onclick) => h('button', { type: 'button', class: 'qc', onclick }, h('b', {}, title), h('span', {}, text), h('i', { 'aria-hidden': 'true' }, '→'));
 
 function recentCard() {
-  const card = h('div', { class: 'card' }, h('h3', {}, 'Letzte Änderungen'), h('p', { class: 'muted' }, 'Lade …'));
+  const card = h('div', { class: 'box' }, h('h3', {}, 'Letzte Änderungen'), h('p', { class: 'muted' }, 'Lade …'));
   gh.commits(6).then(list => card.replaceChildren(h('h3', {}, 'Letzte Änderungen'), h('ul', { class: 'log' }, list.map(c => h('li', {},
     h('a', { href: c.html_url, target: '_blank', rel: 'noopener' }, c.commit.message.split('\n')[0]),
     h('small', {}, new Date(c.commit.author.date).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))))))).catch(() => {});
@@ -657,7 +658,6 @@ function packFields(meta, onChange, { isNew = false, u = null, slug = '' } = {})
       field('Bildtitel', select(PACK_FIELDS.captions, meta.captions || '', set('captions', 'Bildtitel'))),
       field('Eigene Akzentfarbe', colorField(meta.accent || '', set('accent', 'Akzentfarbe'), true))),
     h('div', { class: 'toggles' },
-      isNew ? null : toggle(meta.hidden, v => { meta.hidden = v; onChange('hidden', 'Sichtbarkeit'); }, 'Ausgeblendet: auf der Seite komplett unsichtbar'),
       toggle(meta.unlisted, set('unlisted', 'Sichtbarkeit'), 'Nicht gelistet: nur per Link erreichbar'),
       u ? toggle(u.featured, v => { u.featured = v; }, 'Auf der Startseite hervorheben')
         : toggle(getPath(draft.settings, 'home.featured') === slug, v => { setPath(draft.settings, 'home.featured', v ? slug : ''); log.settings.add('Hervorgehobenes Pack'); renderBar(); }, 'Auf der Startseite hervorheben')));
@@ -777,7 +777,7 @@ function viewFolders(main) {
   nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
   main.append(
     h('header', { class: 'v-head' }, h('h1', {}, 'Ordner'), h('p', { class: 'muted' }, 'Ordner und Unterordner gliedern die Packs auf der Seite. Jeder Ordner bekommt eine eigene Seite unter /kategorie/…')),
-    h('div', { class: 'card row' }, nameIn, parentSel, h('button', { type: 'button', class: 'btn btn-main', onclick: add }, 'Ordner anlegen')));
+    h('div', { class: 'box row' }, nameIn, parentSel, h('button', { type: 'button', class: 'btn btn-main', onclick: add }, 'Ordner anlegen')));
   const rows = [];
   const walk = (nodes, depth) => nodes.forEach((c, i) => {
     const raw = draft.categories.find(x => x.id === c.id);
@@ -829,6 +829,8 @@ function viewDesign(main) {
   const settings = resolveSettings(draft.settings);
   const list = packs();
   const frame = h('iframe', { class: 'pv-frame', title: 'Vorschau', src: '/?vorschau', loading: 'lazy' });
+  // on touch screens the preview is locked so scrolling over it cannot press buttons inside
+  const lock = h('button', { type: 'button', class: 'pv-lock', onclick: () => { lock.hidden = true; } }, 'Antippen, um die Vorschau zu bedienen');
   const pageSel = select([['/', 'Startseite'], ...list.map(p => [`/pack/${p.slug}/`, `Pack: ${p.name}`]), ...[...tree().byId.values()].map(c => [`/kategorie/${c.path}/`, `Ordner: ${c.name}`])], '/', v => { frame.dataset.path = v; refresh(true); });
   const refresh = (immediate = false) => {
     clearTimeout(previewTimer);
@@ -851,7 +853,7 @@ function viewDesign(main) {
     h('div', { class: 'design' },
       h('div', { class: 'design-form' }, groups,
         h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => { if (window.confirm('Alle Einstellungen auf Standard zurücksetzen?')) { draft.settings = {}; log.settings.add('alles zurückgesetzt'); render(); } } }, 'Alles auf Standard')),
-      h('div', { class: 'design-pv' }, h('div', { class: 'row' }, pageSel, device, h('button', { type: 'button', class: 'btn', onclick: () => refresh(true) }, '↻')), h('div', { class: 'pv-wrap', 'data-device': 'desk' }, frame))));
+      h('div', { class: 'design-pv' }, h('div', { class: 'row' }, pageSel, device, h('button', { type: 'button', class: 'btn', onclick: () => refresh(true) }, '↻')), h('div', { class: 'pv-wrap', 'data-device': 'desk' }, frame, lock))));
   refresh(true);
 }
 
@@ -871,12 +873,17 @@ function control(f, value, onChange, list) {
   let c;
   switch (f.type) {
     case 'choice': c = f.options.some(o => o[2]) || f.key === 'intro.style' ? choiceCards(f.options, value, onChange) : h('div', { class: 'seg' }, f.options.map(([v, l]) => h('button', {
-      type: 'button', 'aria-pressed': String(v === value), onclick: e => { e.currentTarget.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); onChange(v); },
+      type: 'button', 'aria-pressed': String(v === value), class: f.key === 'design.font' ? `font-${v}` : null, onclick: e => { e.currentTarget.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); onChange(v); },
     }, l))); break;
     case 'toggle': return h('div', { class: 'f' }, toggle(value, onChange, f.label));
     case 'range': {
-      const out = h('output', { class: 'mono' }, `${value}${f.unit || ''}`);
-      c = h('div', { class: 'row' }, h('input', { type: 'range', min: f.min, max: f.max, step: f.step, value: String(value), oninput: e => { out.textContent = `${e.target.value}${f.unit || ''}`; onChange(Number(e.target.value)); } }), out);
+      // steppers instead of a slider: a slider changes by accident while scrolling on a phone
+      let v = Number(value);
+      const out = h('output', { class: 'step-v mono' }, `${v}${f.unit || ''}`);
+      const set = d => { v = Math.round(Math.min(f.max, Math.max(f.min, v + d * f.step)) * 100) / 100; out.textContent = `${v}${f.unit || ''}`; onChange(v); };
+      c = h('div', { class: 'stepper' },
+        h('button', { type: 'button', class: 'btn', 'aria-label': 'weniger', onclick: () => set(-1) }, '−'), out,
+        h('button', { type: 'button', class: 'btn', 'aria-label': 'mehr', onclick: () => set(1) }, '+'));
       break;
     }
     case 'number': c = input(value, v => onChange(Number(v)), { type: 'number', min: f.min, max: f.max }); break;
@@ -891,7 +898,7 @@ function control(f, value, onChange, list) {
 
 // ---------------------------------------------------------------- views: history
 function viewHistory(main) {
-  const runs = h('div', { class: 'card' }, h('h3', {}, 'Builds'), h('p', { class: 'muted' }, 'Lade …'));
+  const runs = h('div', { class: 'box' }, h('h3', {}, 'Builds'), h('p', { class: 'muted' }, 'Lade …'));
   main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Verlauf'), h('p', { class: 'muted' }, 'Jede Veröffentlichung ist ein Commit. Alte Stände bleiben in GitHub erhalten.')),
     h('div', { class: 'cols' }, runs, recentCard()));
   loadRuns(runs, true);
@@ -902,7 +909,7 @@ function viewSecurity(main) {
   const exp = gh.expires ? new Date(gh.expires.replace(' UTC', 'Z').replace(' ', 'T')) : null;
   const days = exp && !Number.isNaN(+exp) ? Math.round((exp - Date.now()) / 864e5) : null;
   main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Sicherheit')),
-    h('div', { class: 'card sec-list' },
+    h('div', { class: 'box sec-list' },
       row('Angemeldet als', h('span', { class: 'row' }, h('img', { src: me.avatar_url + '&s=48', alt: '', width: 24, height: 24, class: 'av' }), `${me.login} (ID ${me.id})`)),
       row('Zugang geprüft', 'GitHub-Konto-ID und Schreibrecht auf das Repository, bei jeder Anmeldung'),
       row('Token läuft ab', days == null ? 'unbekannt' : days < 0 ? 'abgelaufen' : `in ${days} Tagen (${exp.toLocaleDateString('de-DE')})`),
@@ -912,7 +919,8 @@ function viewSecurity(main) {
     h('div', { class: 'row' },
       vault.has() ? h('button', { type: 'button', class: 'btn', onclick: () => { vault.clear(); vault.setSession(gh.token); toast('Gemerkter Zugang gelöscht.'); render(); } }, 'Gerät vergessen') : h('button', { type: 'button', class: 'btn', onclick: async () => { await vault.save(gh.token); toast('Dieses Gerät ist jetzt gemerkt.'); render(); } }, 'Dieses Gerät merken'),
       h('a', { class: 'btn', href: 'https://github.com/settings/personal-access-tokens', target: '_blank', rel: 'noopener noreferrer' }, 'Token bei GitHub verwalten oder widerrufen'),
-      h('a', { class: 'btn', href: TOKEN_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Neuen Token erzeugen')));
+      h('a', { class: 'btn', href: TOKEN_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Neuen Token erzeugen'),
+      h('button', { type: 'button', class: 'btn btn-danger', onclick: () => { if (!dirty() || confirmDiscard()) signOut(); } }, 'Abmelden')));
 }
 const row = (k, v) => h('div', { class: 'kv' }, h('span', { class: 'muted' }, k), h('span', {}, v));
 
