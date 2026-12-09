@@ -77,9 +77,11 @@ Ohne Angabe wird der Titel aus dem Dateinamen gebildet (Wörter wie „wallpaper
 
 1. Auf /admin „Bei GitHub erzeugen“ drücken. Name, Ablauf (90 Tage) und Rechte (`Contents: Read and write`, `Actions: Read`) sind vorausgefüllt.
 2. Bei „Repository access“ „Only select repositories“ → `labtoso/wallpaper` wählen, Token erzeugen, auf /admin einfügen.
-3. Optional „Auf diesem Gerät merken“: Der Token wird mit einer PIN verschlüsselt (PBKDF2 + AES-GCM) im Browser abgelegt. Fünf falsche PINs löschen ihn. Ohne Merken verschwindet er beim Schließen des Tabs.
+3. „Auf diesem Gerät merken“ (vorausgewählt): Der Token wird mit AES-256-GCM verschlüsselt im Browser abgelegt. Der Schlüssel wird im Browser als nicht exportierbar erzeugt und liegt in IndexedDB; er lässt sich nicht auslesen, eine kopierte Sicherung ist auf einem anderen Gerät wertlos. Danach öffnet sich /admin ohne Eingabe. „Abmelden“ löscht Token und Schlüssel. Ohne Merken verschwindet der Token beim Schließen des Tabs.
 
-Bei jeder Anmeldung prüft die Seite über die GitHub-API, dass der Token zur Konto-ID 235880825 (Labtoso) gehört und Schreibrecht hat. Den eigentlichen Schutz liefert GitHub selbst: Ohne Schreibrecht auf das Repository kann niemand etwas ändern, egal was im Browser passiert. Die Seite enthält keinen Token. Nach 30 Minuten ohne Eingabe sperrt sich die Verwaltung.
+   Grenze: Wer dieses entsperrte Gerät mit diesem Browserprofil benutzt, kommt hinein. Dafür schützt nur die Gerätesperre (Windows-Anmeldung, Handy-PIN).
+
+Bei jeder Anmeldung prüft die Seite über die GitHub-API, dass der Token zur Konto-ID 235880825 (Labtoso) gehört und Schreibrecht hat. Den eigentlichen Schutz liefert GitHub selbst: Ohne Schreibrecht auf das Repository kann niemand etwas ändern, egal was im Browser passiert. Die Seite enthält keinen Token. Ohne gemerktes Gerät sperrt sich die Verwaltung nach 30 Minuten ohne Eingabe.
 
 **Funktionen:**
 
