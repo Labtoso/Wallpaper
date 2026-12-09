@@ -1,6 +1,17 @@
 {
   "version": 1,
-  "settings": {},
+  "settings": {
+    "intro": {
+      "speed": 1,
+      "style": "collage"
+    },
+    "design": {
+      "accent": "#ff5b1f"
+    },
+    "home": {
+      "featured": "minecraft-cozy-scenes"
+    }
+  },
   "categories": [
     {
       "id": "minecraft",
