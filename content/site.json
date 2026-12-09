@@ -52,7 +52,8 @@
         }
       ],
       "license": "Unsplash-Lizenz",
-      "licenseUrl": "https://unsplash.com/license"
+      "licenseUrl": "https://unsplash.com/license",
+      "hidden": true
     }
   }
 }
