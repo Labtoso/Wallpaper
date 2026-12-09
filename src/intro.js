@@ -1,205 +1,216 @@
-// Home: the motifs stand on a slowly turning 3D ring.
-// Drag (mouse or touch) to spin it with momentum, click a picture to open it.
-// The ring unfolds on load, folds and re-deals on pack change and tips away on scroll.
-const { gsap, Draggable, ScrollTrigger } = window;
+// Home: a wall of motifs in columns. Every beat the columns click one tile on,
+// in alternating directions, like a mechanism. Pack change and "Neu mischen"
+// run a snap wave across the wall; on load the tiles snap in from the centre.
+const { gsap, ScrollTrigger } = window;
 
-const MAX = 20;
-const maxCards = () => (innerWidth < 700 ? 9 : MAX);
-const AUTO = 7;            // degrees per second when idle
-const DRAG = 0.22;         // degrees per dragged pixel
+const BEAT = 2.4;                                         // seconds between steps
+const RATIOS = [1.25, 0.7, 1.05, 1.45, 0.8, 1.15, 0.62, 1.3];   // tile height / width per column
 
 export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
 
-  const ring = document.createElement('div');
-  ring.className = 'ring';
-  const cap = document.createElement('div');
-  cap.className = 'ring-cap';
-  cap.innerHTML = '<span class="ring-title"><span></span></span><span class="ring-no num"></span>';
-  deck.replaceChildren(ring, cap);
-  const capTitle = cap.querySelector('.ring-title > span');
-  const capNo = cap.querySelector('.ring-no');
+  const wall = document.createElement('div');
+  wall.className = 'wall';
+  deck.replaceChildren(wall);
 
-  let pool = motifs, cards = [], step = 0, R = 0, cw = 0, ch = 0;
-  const st = { rot: 0, tilt: 0, lift: 0, spin: 1, open: 0, scroll: 0, hoverTilt: 0 };
-  let ready = false, front = -1;
+  let pool = motifs, queue = [], cols = [], W = 0, H = 0, ready = false, hovered = null, scrollP = 0;
 
-  const pick = () => gsap.utils.shuffle([...pool]).slice(0, maxCards()).map(m => ({ m, v: m.wide || m.primary }));
-
-  function build(items) {
-    ring.replaceChildren();
-    cards = items.map(({ m, v }, i) => {
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = 'rcard';
-      el.setAttribute('aria-label', `${m.title} öffnen`);
-      el.style.setProperty('--c', v.average);
-      const img = document.createElement('img');
-      img.src = v.thumb; img.alt = ''; img.draggable = false; img.decoding = 'async';
-      const shade = document.createElement('span');
-      shade.className = 'rshade';
-      el.append(img, shade);
-      ring.append(el);
-      return { el, img, shade, m, i, push: 0 };
-    });
+  const variant = m => m.wide || m.primary;
+  function next() {
+    if (!queue.length) queue = gsap.utils.shuffle([...pool]);
+    return queue.pop();
+  }
+  function paint(t, m) {
+    t.m = m;
+    const v = variant(m);
+    t.img.src = v.thumb;
+    t.el.style.setProperty('--c', v.average);
+    t.el.setAttribute('aria-label', `${m.title} öffnen`);
+    t.label.textContent = m.title;
   }
 
-  function measure() {
-    const W = deck.clientWidth, H = deck.clientHeight;
-    const n = Math.max(cards.length, 6), t = Math.tan(Math.PI / n);
+  // ---------------------------------------------------------------- layout
+  function layout() {
+    W = deck.clientWidth; H = deck.clientHeight;
     const phone = W < 700;
-    // the ring is about as wide as the screen; card size follows from it
-    R = W * (phone ? 1.0 : 0.85);
-    cw = (2 * R * t) / (1 + 0.12 * t);
-    ch = cw / 1.5;
-    const maxH = H * (phone ? 0.4 : 0.5);
-    if (ch > maxH) { ch = maxH; cw = ch * 1.5; R = (cw / 2) / t + cw * 0.06; }
-    step = 360 / cards.length;
-    cap.style.top = `${Math.min(H * 0.47 + ch * 0.5 + 22, H - 52)}px`;
-    gsap.set(deck, { perspective: Math.max(800, R * 2.4) });
-    cards.forEach(c => Object.assign(c.el.style, { width: `${cw}px`, height: `${ch}px`, marginLeft: `${-cw / 2}px`, marginTop: `${-ch / 2}px` }));
-  }
-
-  // ---------------------------------------------------------------- per-frame render
-  function render() {
-    const open = st.open;
-    ring.style.transform =
-      `translate3d(0, ${st.lift}px, 0) rotateX(${st.tilt + st.hoverTilt}deg) translateZ(${-R * open}px) rotateY(${st.rot}deg)`;
-    let best = 999, bestI = -1;
-    for (const c of cards) {
-      const a = c.i * step;
-      c.el.style.transform = `rotateY(${a}deg) translateZ(${R * open + c.push}px)`;
-      let rel = ((a + st.rot) % 360 + 540) % 360 - 180;          // -180..180, 0 = front
-      const abs = Math.abs(rel);
-      c.shade.style.opacity = String(Math.min(0.86, (abs / 95) ** 1.4 * 0.86));
-      if (abs < best) { best = abs; bestI = c.i; }
-    }
-    if (ready && bestI !== front && bestI >= 0) setFront(bestI);
-  }
-
-  function setFront(i) {
-    front = i;
-    const c = cards[i];
-    gsap.timeline()
-      .to(capTitle, { yPercent: -110, duration: 0.18, ease: 'power2.in' })
-      .add(() => { capTitle.textContent = c.m.title; capNo.textContent = `${i + 1} / ${cards.length}`; })
-      .fromTo(capTitle, { yPercent: 110 }, { yPercent: 0, duration: 0.5, ease: 'expo.out' });
-  }
-
-  // ---------------------------------------------------------------- spin loop
-  let vel = 0, dragging = false;
-  gsap.ticker.add((time, dt) => {
-    if (!cards.length) return;
-    if (!dragging && !reduced.matches) {
-      vel += (AUTO * st.spin - vel) * Math.min(1, dt / 900);
-      st.rot -= vel * dt / 1000;
+    const g = phone ? 6 : 10;
+    const visible = phone ? 2.5 : gsap.utils.clamp(3.5, 6.5, W / 250);
+    const cw = (W - g * (visible - 1)) / visible;
+    const n = Math.ceil(visible) + 1;
+    const x0 = (W - (n * cw + (n - 1) * g)) / 2;
+    const old = cols;
+    wall.replaceChildren();
+    queue = [];
+    cols = [];
+    for (let i = 0; i < n; i++) {
+      const h = cw * RATIOS[i % RATIOS.length] * (phone ? 0.9 : 1);
+      const pitch = h + g;
+      const k = Math.ceil(H / pitch) + 2;
+      const col = { i, x: x0 + i * (cw + g), w: cw, h, pitch, k, dir: i % 2 ? 1 : -1, off: old[i]?.off ?? -pitch * ((i * 0.37) % 1), tiles: [] };
+      for (let j = 0; j < k; j++) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'tile';
+        el.style.cssText = `width:${cw}px;height:${h}px;left:${col.x}px`;
+        const inner = document.createElement('span');
+        inner.className = 'tile-in';
+        const img = document.createElement('img');
+        img.alt = ''; img.draggable = false; img.decoding = 'async';
+        const label = document.createElement('span');
+        label.className = 'tile-label';
+        inner.append(img, label);
+        el.append(inner);
+        wall.append(el);
+        const t = { el, inner, img, label, col, j, lap: null, m: null };
+        paint(t, next());
+        col.tiles.push(t);
+      }
+      cols.push(col);
     }
     render();
-  });
+  }
 
-  // ---------------------------------------------------------------- drag with momentum
-  const proxy = document.createElement('div');
-  let lastX = 0;
-  Draggable.create(proxy, {
-    type: 'x', trigger: deck, inertia: true, allowNativeTouchScrolling: true, minimumMovement: 6, dragClickables: true,
-    onPress() { lastX = this.x; },
-    onDragStart() { dragging = true; hero.classList.add('spinning'); },
-    onDrag() { st.rot += (this.x - lastX) * DRAG; lastX = this.x; },
-    onThrowUpdate() { st.rot += (this.x - lastX) * DRAG; lastX = this.x; },
-    onThrowComplete() { dragging = false; vel = 0; hero.classList.remove('spinning'); },
-    onDragEnd() { if (!this.isThrowing) { dragging = false; vel = 0; hero.classList.remove('spinning'); } },
-    onClick(e) {
-      const el = e.target.closest?.('.rcard');
-      const c = el && cards.find(x => x.el === el);
-      if (!c || !ready) return;
-      const rel = ((c.i * step + st.rot) % 360 + 540) % 360 - 180;
-      if (Math.abs(rel) < step * 0.6) onOpen(c.m.slug, el);
-      else gsap.to(st, { rot: st.rot - rel, duration: 0.9, ease: 'expo.out' });   // bring it to the front first
-    },
-  });
+  // ---------------------------------------------------------------- per-frame
+  const tileY = (col, j) => {
+    const par = scrollP * H * 0.45 * col.dir;
+    const raw = j * col.pitch + col.off + par;
+    const span = col.k * col.pitch;
+    return { y: gsap.utils.wrap(-col.pitch, span - col.pitch, raw), lap: Math.floor((raw + col.pitch) / span) };
+  };
+  function render() {
+    for (const col of cols) for (const t of col.tiles) {
+      const { y, lap } = tileY(col, t.j);
+      if (t.lap !== null && lap !== t.lap) paint(t, next());     // wrapped around while off screen: new motif
+      t.lap = lap;
+      t.y = y;
+      t.el.style.transform = `translate3d(0,${y}px,0)`;
+    }
+  }
+  gsap.ticker.add(render);
 
-  // hover: the card under the pointer steps forward, the ring leans to the pointer
-  deck.addEventListener('pointerover', e => {
-    const el = e.target.closest('.rcard');
-    cards.forEach(c => gsap.to(c, { push: c.el === el && ready ? cw * 0.12 : 0, duration: 0.6, ease: 'expo.out', overwrite: 'auto' }));
-  });
-  deck.addEventListener('pointerleave', () => {
-    cards.forEach(c => gsap.to(c, { push: 0, duration: 0.6, ease: 'expo.out', overwrite: 'auto' }));
-    gsap.to(st, { hoverTilt: 0, duration: 1 });
-  });
-  deck.addEventListener('pointermove', e => {
-    if (e.pointerType !== 'mouse' || reduced.matches) return;
-    const r = deck.getBoundingClientRect();
-    gsap.to(st, { hoverTilt: ((e.clientY - r.top) / r.height - 0.5) * -8, duration: 1, ease: 'power3', overwrite: 'auto' });
-  }, { passive: true });
+  // ---------------------------------------------------------------- the beat
+  let beat = null;
+  function step() {
+    if (ready && !document.hidden && hero.getBoundingClientRect().bottom > 0) {
+      cols.forEach((col, i) => {
+        if (col === hovered) return;
+        gsap.to(col, { off: `+=${col.dir * col.pitch}`, duration: 1.05, ease: 'expo.inOut', delay: i * 0.07 });
+      });
+    }
+    beat = gsap.delayedCall(BEAT, step);
+  }
 
-  // ---------------------------------------------------------------- unfold / fold
-  function unfold({ first }) {
-    ready = false; front = -1;
-    if (reduced.matches) { Object.assign(st, { open: 1, lift: 0, tilt: -6 }); finish(); return Promise.resolve(); }
-    const tl = gsap.timeline({ onComplete: finish });
-    gsap.set(st, { open: 0, tilt: first ? -40 : -20, lift: ch * 0.4 });
-    gsap.set(cards.map(c => c.img), { clipPath: 'inset(50% 50% 50% 50%)' });
-    tl.to(st, { open: 1, duration: first ? 2.2 : 1.5, ease: 'expo.inOut' }, 0)
-      .to(st, { tilt: -6, lift: 0, duration: first ? 2.4 : 1.6, ease: 'expo.out' }, first ? 0.5 : 0.25)
-      .fromTo(st, { spin: first ? 40 : 30 }, { spin: 1, duration: first ? 3 : 2.2, ease: 'power3.out' }, 0)
-      .to(cards.map(c => c.img), { clipPath: 'inset(0% 0% 0% 0%)', duration: 1.1, ease: 'expo.out', stagger: { amount: first ? 1 : 0.6, from: 'random' } }, first ? 0.5 : 0.25);
-    let k = 0;
-    tl.to({}, { duration: 1, onUpdate() { const v = Math.round(this.progress() * cards.length); if (v !== k) { k = v; counter.textContent = `${k} ${k === 1 ? 'Motiv' : 'Motive'}`; } } }, first ? 0.4 : 0.2);
+  // ---------------------------------------------------------------- entrances
+  const onScreen = t => t.y > -t.col.h && t.y < H;
+  const distance = t => Math.hypot(t.col.x + t.col.w / 2 - W / 2, t.y + t.col.h / 2 - H / 2);
+
+  function snapIn() {
+    const tiles = cols.flatMap(c => c.tiles);
+    if (reduced.matches) { gsap.set(tiles.map(t => t.inner), { clipPath: 'none' }); return Promise.resolve(); }
+    const max = Math.max(...tiles.map(distance));
+    const tl = gsap.timeline();
+    tiles.forEach(t => {
+      const d = distance(t) / max;
+      tl.fromTo(t.inner, { clipPath: 'inset(50% 50% 50% 50% round 2px)' }, { clipPath: 'inset(0% 0% 0% 0% round 2px)', duration: 0.9, ease: 'expo.out' }, 0.15 + d * 0.9)
+        .fromTo(t.img, { scale: 1.6 }, { scale: 1, duration: 1.4, ease: 'expo.out' }, 0.15 + d * 0.9);
+    });
+    countUp(tl, 0.2);
     return tl.then();
   }
-  function finish() {
-    ready = true;
-    hero.classList.add('ready');
-    gsap.to(cap, { autoAlpha: 1, duration: 0.4, overwrite: 'auto' });
-    counter.textContent = `${pool.length} ${pool.length === 1 ? 'Motiv' : 'Motive'}`;
-  }
-  function fold() {
-    ready = false;
-    hero.classList.remove('ready');
-    gsap.to(cap, { autoAlpha: 0, duration: 0.25, overwrite: 'auto' });
-    if (reduced.matches) return Promise.resolve();
-    return gsap.timeline()
-      .to(st, { spin: 45, duration: 0.6, ease: 'power2.in' }, 0)
-      .to(cards.map(c => c.img), { clipPath: 'inset(50% 50% 50% 50%)', duration: 0.55, ease: 'power3.in', stagger: { amount: 0.25, from: 'random' } }, 0.1)
-      .to(st, { open: 0, tilt: -30, duration: 0.7, ease: 'power3.in' }, 0.15)
-      .then();
+
+  // flap: every visible tile snaps shut and springs open on a new motif, in a diagonal wave
+  function flap() {
+    queue = [];
+    const tiles = cols.flatMap(c => c.tiles);
+    const vis = tiles.filter(onScreen), hidden = tiles.filter(t => !onScreen(t));
+    hidden.forEach(t => paint(t, next()));
+    if (reduced.matches) { vis.forEach(t => paint(t, next())); return Promise.resolve(); }
+    const tl = gsap.timeline();
+    const diag = t => (t.col.x / W) * 0.55 + (t.y / H) * 0.35;
+    vis.forEach(t => {
+      const m = next();
+      const at = diag(t);
+      tl.to(t.inner, { scaleY: 0, duration: 0.18, ease: 'power2.in' }, at)
+        .add(() => paint(t, m), at + 0.18)
+        .fromTo(t.inner, { scaleY: 0 }, { scaleY: 1, duration: 0.75, ease: 'back.out(2.2)' }, at + 0.18)
+        .fromTo(t.img, { scale: 1.35 }, { scale: 1, duration: 0.9, ease: 'expo.out' }, at + 0.18);
+    });
+    countUp(tl, 0);
+    return tl.then();
   }
 
-  // ---------------------------------------------------------------- scroll: tip the ring away
+  function countUp(tl, at) {
+    let k = -1;
+    tl.to({}, { duration: 0.9, onUpdate() { const v = Math.round(this.progress() * pool.length); if (v !== k) { k = v; counter.textContent = `${v} ${v === 1 ? 'Motiv' : 'Motive'}`; } } }, at);
+  }
+
+  // ---------------------------------------------------------------- pointer
+  const fine = matchMedia('(hover: hover) and (pointer: fine)');
+  wall.addEventListener('pointerover', e => {
+    if (!fine.matches || !ready) return;
+    const el = e.target.closest('.tile');
+    const t = el && cols.flatMap(c => c.tiles).find(x => x.el === el);
+    hovered = t ? t.col : null;
+    for (const c of cols) for (const x of c.tiles) {
+      const on = x === t;
+      gsap.to(x.inner, { opacity: !t || on ? 1 : 0.38, duration: 0.45, ease: 'power3.out', overwrite: 'auto' });
+      gsap.to(x.img, { scale: on ? 1.06 : 1, duration: 0.9, ease: 'expo.out', overwrite: 'auto' });
+      gsap.to(x.label, { yPercent: on ? 0 : 110, autoAlpha: on ? 1 : 0, duration: on ? 0.5 : 0.25, ease: on ? 'expo.out' : 'power2.in', overwrite: 'auto' });
+    }
+  });
+  wall.addEventListener('pointerleave', () => {
+    hovered = null;
+    for (const c of cols) for (const x of c.tiles) {
+      gsap.to(x.inner, { opacity: 1, duration: 0.45, overwrite: 'auto' });
+      gsap.to(x.img, { scale: 1, duration: 0.9, overwrite: 'auto' });
+      gsap.to(x.label, { yPercent: 110, autoAlpha: 0, duration: 0.25, overwrite: 'auto' });
+    }
+  });
+  wall.addEventListener('click', e => {
+    const el = e.target.closest('.tile');
+    const t = el && cols.flatMap(c => c.tiles).find(x => x.el === el);
+    if (t && ready) onOpen(t.m.slug, t.inner);
+  });
+
+  // ---------------------------------------------------------------- scroll: columns slide apart
   if (!reduced.matches) {
     ScrollTrigger.create({
-      trigger: hero, start: 'top top', end: 'bottom top', scrub: 0.6,
-      onUpdate: self => {
-        const p = self.progress;
-        gsap.set(ring.parentElement, { '--fade': 1 - p * 0.85 });
-        gsap.to(st, { tilt: -6 - p * 38, lift: -p * ch * 0.5, duration: 0.4, overwrite: 'auto' });
-        st.spin = 1 + p * 4;
-      },
+      trigger: hero, start: 'top top', end: 'bottom top', scrub: 0.5,
+      onUpdate: self => { scrollP = self.progress; deck.style.setProperty('--fade', String(1 - self.progress * 0.8)); },
     });
   }
 
   // ---------------------------------------------------------------- queue
-  let pending = null, running = false;
+  let pending = null, running = false, built = false;
   async function run() {
     if (running) return;
     running = true;
-    let first = !cards.length;
     while (pending) {
-      const next = pending; pending = null;
-      if (next.list) pool = next.list;
-      if (cards.length) await fold();
-      build(pick());
-      measure();
-      await unfold({ first });
-      first = false;
+      const nextJob = pending; pending = null;
+      if (nextJob.list) pool = nextJob.list;
+      ready = false;
+      if (!built) { built = true; layout(); await snapIn(); }
+      else await flap();
+      ready = true;
+      counter.textContent = `${pool.length} ${pool.length === 1 ? 'Motiv' : 'Motive'}`;
+      hero.classList.add('ready');
     }
     running = false;
   }
-  new ResizeObserver(() => { if (cards.length) measure(); }).observe(deck);
+
+  let lastW = 0;
+  new ResizeObserver(() => {
+    if (!built || Math.abs(deck.clientWidth - lastW) < 2 && Math.abs(deck.clientHeight - H) < 40) return;
+    lastW = deck.clientWidth;
+    layout();
+    gsap.set(cols.flatMap(c => c.tiles).map(t => t.inner), { clipPath: 'none' });
+  }).observe(deck);
+  lastW = deck.clientWidth;
+
   shuffleButton.addEventListener('click', () => { pending = {}; run(); });
   pending = {};
   run();
+  if (!reduced.matches) beat = gsap.delayedCall(BEAT + 1.2, step);
 
   return { show(list) { if (list.length) { pending = { list }; run(); } } };
 }
