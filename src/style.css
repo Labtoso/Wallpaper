@@ -100,19 +100,26 @@ img { display: block; max-width: 100%; }
   position: relative; height: calc(100svh - var(--bar-h)); min-height: 460px; max-height: 1100px;
   display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); overflow: hidden;
 }
-.deck { position: relative; margin: clamp(10px, 2vw, 28px) var(--pad) 0; }
-.card { position: absolute; display: block; padding: 0; transform-origin: 50% 50%; will-change: transform; cursor: default; }
-.card-p { display: block; width: 100%; height: 100%; will-change: transform; }
-.card-a { display: block; width: 100%; height: 100%; background: var(--c, var(--bg-2)); will-change: transform; overflow: hidden; }
-.card { touch-action: pan-y; }
-.card img { width: 100%; height: 100%; object-fit: cover; transition: transform .7s var(--ease), filter .5s var(--ease); }
-.hero.ready .card { cursor: pointer; }
-.hero.ready .card:hover, .hero.ready .card:focus-visible { z-index: 500 !important; }
-.hero.ready .card:hover img, .hero.ready .card:focus-visible img { transform: scale(1.07); }
-@media (hover: hover) {
-  .hero.ready .deck:has(.card:hover) .card:not(:hover) img { filter: brightness(.45) saturate(.7); }
-  [data-theme='light'] .hero.ready .deck:has(.card:hover) .card:not(:hover) img { filter: saturate(.3) opacity(.5); }
+.deck {
+  position: relative; margin: clamp(6px, 1.5vw, 20px) 0 0; overflow: hidden; perspective-origin: 50% 45%;
+  cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; opacity: var(--fade, 1);
 }
+.hero.spinning .deck { cursor: grabbing; }
+.ring { position: absolute; left: 50%; top: 47%; width: 0; height: 0; transform-style: preserve-3d; will-change: transform; }
+.rcard {
+  position: absolute; left: 0; top: 0; padding: 0; display: block; background: var(--c, var(--bg-2));
+  backface-visibility: hidden; -webkit-backface-visibility: hidden; transform-style: preserve-3d; cursor: inherit; border-radius: 3px; overflow: hidden;
+}
+.rcard img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.rshade { position: absolute; inset: 0; background: var(--bg); opacity: 0; pointer-events: none; }
+.hero.ready .rcard:hover { cursor: pointer; }
+.ring-cap {
+  position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  pointer-events: none; text-align: center;
+}
+.ring-title { display: block; overflow: hidden; font: 700 clamp(1.2rem, 2.2vw, 1.8rem)/1.2 var(--hand); padding: 0 12px; }
+.ring-title > span { display: inline-block; }
+.ring-no { font-size: 11px; color: var(--mute); }
 
 .hero-bar {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 28px;

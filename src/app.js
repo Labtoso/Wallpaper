@@ -838,10 +838,6 @@ update({ animate: false });
 // Scroll: the collage tips back into depth as you leave it, and the
 // contact sheet leans with the scroll speed.
 if (!reduced.matches) {
-  gsap.to('#deck', {
-    rotationX: 22, scale: 0.86, yPercent: -6, autoAlpha: 0.15, transformPerspective: 1100, transformOrigin: '50% 100%', ease: 'none',
-    scrollTrigger: { trigger: '#hero', start: 'top top', end: 'bottom top', scrub: 0.6 },
-  });
   gsap.to('.hero-bar', {
     yPercent: -40, autoAlpha: 0, ease: 'none',
     scrollTrigger: { trigger: '#hero', start: '35% top', end: 'bottom top', scrub: 0.6 },
