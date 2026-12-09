@@ -125,7 +125,8 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
   await mkdir(path.join(staging, 'img'), { recursive: true });
 
   // Site shell
-  await copyFile(path.join(root, 'favicon.svg'), path.join(staging, 'favicon.svg'));
+  for (const file of ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'site.webmanifest']) await copyFile(path.join(root, file), path.join(staging, file));
+  await cp(path.join(root, 'icons'), path.join(staging, 'icons'), { recursive: true });
   await cp(path.join(root, 'src'), path.join(staging, 'src'), { recursive: true });
   await mkdir(path.join(staging, 'vendor'), { recursive: true });
   for (const file of ['gsap', 'Flip', 'SplitText', 'Draggable', 'InertiaPlugin', 'ScrollTrigger']) {
