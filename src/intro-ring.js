@@ -197,7 +197,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     running = false;
   }
   new ResizeObserver(() => { if (cards.length) measure(); }).observe(deck);
-  shuffleButton.addEventListener('click', () => { pending = {}; run(); });
+  shuffleButton?.addEventListener('click', () => { pending = {}; run(); });
   pending = {};
   run();
 

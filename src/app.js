@@ -241,25 +241,40 @@ function renderControls() {
   $('#pack-zip').addEventListener('click', () => openPackDialog(data.packs.find(p => p.slug === state.pack)));
 }
 
-// Phone: the colour dots fold out of one button under the filter row.
+// The colour dots open as a small popover under one round button.
 let colorsOpen = false;
 function toggleColors(open) {
+  if (open === colorsOpen) return;
   colorsOpen = open;
   const sw = $('#f-color');
-  $('#color-toggle').setAttribute('aria-expanded', String(open));
+  const btn = $('#color-toggle');
+  btn.setAttribute('aria-expanded', String(open));
   $('#controls').classList.toggle('colors-open', open);
+  gsap.killTweensOf([sw, ...sw.children]);
   if (open) {
-    gsap.fromTo(sw, { height: 0, autoAlpha: 0 }, { height: 'auto', autoAlpha: 1, duration: 0.5, ease: 'expo.out' });
-    gsap.fromTo(sw.children, { autoAlpha: 0, y: -6 }, { autoAlpha: 1, y: 0, duration: 0.5, ease: 'expo.out', stagger: 0.025 });
+    const box = $('#controls .controls-inner');
+    const pad = parseFloat(getComputedStyle(box).paddingLeft) || 0;
+    const center = btn.offsetLeft + btn.offsetWidth / 2;
+    const left = Math.max(pad, Math.min(center - sw.offsetWidth / 2, box.clientWidth - pad - sw.offsetWidth));
+    sw.style.left = `${Math.round(left)}px`;
+    gsap.fromTo(sw, { autoAlpha: 0, y: -6 }, { autoAlpha: 1, y: 0, duration: 0.35, ease: 'expo.out' });
+    gsap.fromTo(sw.children, { autoAlpha: 0, scale: 0.6 }, { autoAlpha: 1, scale: 1, duration: 0.4, ease: 'expo.out', stagger: 0.02 });
   } else {
-    gsap.to(sw, { height: 0, autoAlpha: 0, duration: 0.3, ease: 'power2.in', onComplete: () => gsap.set(sw, { clearProps: 'height,opacity,visibility' }) });
+    gsap.to(sw, { autoAlpha: 0, y: -4, duration: 0.18, ease: 'power2.in', onComplete: () => gsap.set(sw, { clearProps: 'opacity,visibility,transform' }) });
   }
 }
+document.addEventListener('pointerdown', e => {
+  if (colorsOpen && !e.target.closest('#f-color, #color-toggle')) toggleColors(false);
+});
+document.addEventListener('keydown', e => {
+  if (colorsOpen && e.key === 'Escape') { toggleColors(false); $('#color-toggle').focus(); }
+});
 
 function syncControls() {
   const dot = $('#color-toggle .ct-dot');
   dot.style.background = state.color === 'all' ? '' : FAMILIES[state.color]?.c || '';
   $('#color-toggle').classList.toggle('on', state.color !== 'all');
+  $('#color-toggle .ct-label').textContent = state.color === 'all' ? 'Alle' : FAMILIES[state.color]?.label || '';
   for (const [id, key] of [['#f-format', 'format'], ['#f-color', 'color'], ['#f-sort', 'sort']]) {
     $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === state[key])));
   }
