@@ -107,44 +107,64 @@ export class GitHub {
 }
 
 // ---------------------------------------------------------------- token storage
-// Default: sessionStorage (gone when the tab closes). "Remember" encrypts the
-// token with a key derived from a PIN (PBKDF2, 310 000 rounds, AES-GCM); only
-// the ciphertext is stored. Five wrong PINs delete it.
+// Default: sessionStorage (gone when the tab closes). "Remember this device"
+// keeps the token encrypted with AES-GCM (256 bit). The key is generated in the
+// browser as non-extractable and lives in IndexedDB: scripts can use it to
+// decrypt on this device, but nobody can read or export it, so a copied
+// localStorage value or browser backup is useless elsewhere.
+// localStorage instead of a cookie: a cookie would travel with every request
+// to the web server, localStorage never leaves the browser.
 const SESSION_KEY = 'wp-admin-token';
 const VAULT_KEY = 'wp-admin-vault';
+const DB = 'wp-admin';
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
-async function keyFrom(pin, salt) {
-  const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+function idb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('keys');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('keys', mode);
+      const req = fn(tx.objectStore('keys'));
+      tx.oncomplete = () => { open.result.close(); resolve(req?.result); };
+      tx.onerror = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+async function deviceKey(create) {
+  let key = await idb('readonly', st => st.get('token-key'));
+  if (!key && create) {
+    key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    await idb('readwrite', st => st.put(key, 'token-key'));
+  }
+  return key;
 }
 
 export const vault = {
   session: () => sessionStorage.getItem(SESSION_KEY),
   setSession: token => sessionStorage.setItem(SESSION_KEY, token),
   has: () => Boolean(localStorage.getItem(VAULT_KEY)),
-  async save(token, pin) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
+  async save(token) {
+    const key = await deviceKey(true);
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keyFrom(pin, salt), enc.encode(token));
-    localStorage.setItem(VAULT_KEY, JSON.stringify({ salt: b64(salt), iv: b64(iv), data: b64(data), fails: 0 }));
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(token));
+    localStorage.setItem(VAULT_KEY, JSON.stringify({ v: 2, iv: b64(iv), data: b64(data), saved: Date.now() }));
   },
-  async open(pin) {
+  async open() {
     const v = JSON.parse(localStorage.getItem(VAULT_KEY) || 'null');
-    if (!v) throw new Error('Kein gespeicherter Zugang.');
+    const key = await deviceKey(false);
+    if (!v || v.v !== 2 || !key) { this.clear(); return null; }
     try {
-      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(v.iv) }, await keyFrom(pin, unb64(v.salt)), unb64(v.data));
-      v.fails = 0; localStorage.setItem(VAULT_KEY, JSON.stringify(v));
-      return dec.decode(plain);
-    } catch {
-      v.fails = (v.fails || 0) + 1;
-      if (v.fails >= 5) { localStorage.removeItem(VAULT_KEY); throw new Error('Fünfmal falsche PIN. Der gespeicherte Zugang wurde gelöscht.'); }
-      localStorage.setItem(VAULT_KEY, JSON.stringify(v));
-      throw new Error(`Falsche PIN. Noch ${5 - v.fails} Versuche.`);
-    }
+      return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(v.iv) }, key, unb64(v.data)));
+    } catch { this.clear(); return null; }
   },
-  clear() { sessionStorage.removeItem(SESSION_KEY); localStorage.removeItem(VAULT_KEY); },
+  clear() {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(VAULT_KEY);
+    try { indexedDB.deleteDatabase(DB); } catch { /* ignore */ }
+  },
 };
 
 export const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({

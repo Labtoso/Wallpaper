@@ -71,20 +71,21 @@ const dirty = () => changes().length > 0;
 
 // ---------------------------------------------------------------- login
 async function boot() {
-  const token = vault.session();
+  const token = vault.session() || (vault.has() ? await vault.open() : null);
   if (token) {
-    try { await signIn(token, {}); return; } catch (e) { vault.clear(); return loginView(e.message); }
+    app.replaceChildren(h('div', { class: 'login' }, h('p', { class: 'muted' }, 'Prüfe Zugang bei GitHub …')));
+    try { await signIn(token, {}); return; }
+    catch (e) {
+      vault.clear();
+      return loginView(e instanceof GitHubError && e.status === 401 ? 'Der gemerkte Token ist abgelaufen oder wurde widerrufen. Bitte einen neuen einfügen.' : e.message);
+    }
   }
   loginView();
 }
 
 function loginView(error = '') {
-  const remembered = vault.has();
   const tokenIn = h('input', { type: 'password', class: 'in', placeholder: 'github_pat_…', autocomplete: 'off', spellcheck: 'false' });
-  const remember = h('input', { type: 'checkbox' });
-  const pinIn = h('input', { type: 'password', class: 'in', placeholder: 'PIN, mindestens 6 Zeichen', autocomplete: 'new-password', inputmode: 'text' });
-  const pinRow = h('label', { class: 'f', hidden: true }, h('span', { class: 'f-l' }, 'PIN für dieses Gerät'), pinIn);
-  remember.addEventListener('change', () => { pinRow.hidden = !remember.checked; });
+  const remember = h('input', { type: 'checkbox', checked: true });
   const msg = h('p', { class: 'login-msg' + (error ? ' err' : '') }, error);
   const busy = async (btn, job) => {
     btn.disabled = true; msg.className = 'login-msg'; msg.textContent = 'Prüfe Zugang bei GitHub …';
@@ -93,43 +94,29 @@ function loginView(error = '') {
   const go = h('button', { class: 'btn btn-main', type: 'button', onclick: () => busy(go, async () => {
     const token = tokenIn.value.trim();
     if (!/^(github_pat_|ghp_|gho_)[A-Za-z0-9_]{20,}$/.test(token)) throw new Error('Das sieht nicht wie ein GitHub-Token aus.');
-    if (remember.checked && pinIn.value.length < 6) throw new Error('Die PIN braucht mindestens 6 Zeichen.');
-    await signIn(token, { remember: remember.checked, pin: pinIn.value });
+    await signIn(token, { remember: remember.checked });
   }) }, 'Anmelden');
   tokenIn.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
-
-  const quickPin = h('input', { type: 'password', class: 'in', placeholder: 'PIN', autocomplete: 'current-password' });
-  const quick = h('button', { class: 'btn btn-main', type: 'button', onclick: () => busy(quick, async () => {
-    const token = await vault.open(quickPin.value);
-    await signIn(token, {});
-  }) }, 'Entsperren');
-  quickPin.addEventListener('keydown', e => { if (e.key === 'Enter') quick.click(); });
 
   app.replaceChildren(h('div', { class: 'login' },
     h('div', { class: 'login-card' },
       h('p', { class: 'login-kicker' }, 'Labtoso Wallpaper'),
       h('h1', {}, 'Verwaltung'),
-      remembered ? h('div', { class: 'login-step' },
-        h('p', {}, 'Dieses Gerät ist gemerkt. PIN eingeben:'),
-        h('div', { class: 'row' }, quickPin, quick),
-        h('button', { type: 'button', class: 'lnk', onclick: () => { vault.clear(); loginView(); } }, 'Gemerkten Zugang löschen'),
-      ) : null,
-      h('div', { class: 'login-step' + (remembered ? ' muted' : '') },
+      h('div', { class: 'login-step' },
         h('p', { class: 'step-n' }, '1'),
         h('div', {},
           h('p', {}, 'Mit deinem GitHub-Konto einen Zugangsschlüssel erzeugen. Name, Ablauf und Rechte sind schon ausgefüllt.'),
           h('p', { class: 'hint' }, 'Bei „Repository access“ „Only select repositories“ und ', h('b', {}, `${REPO.owner}/${REPO.name}`), ' wählen, dann „Generate token“.'),
           h('a', { class: 'btn btn-gh', href: TOKEN_URL, target: '_blank', rel: 'noopener noreferrer' }, ghIcon(), 'Bei GitHub erzeugen'))),
-      h('div', { class: 'login-step' + (remembered ? ' muted' : '') },
+      h('div', { class: 'login-step' },
         h('p', { class: 'step-n' }, '2'),
         h('div', { class: 'grow' },
           h('label', { class: 'f' }, h('span', { class: 'f-l' }, 'Token einfügen'), tokenIn),
-          h('label', { class: 'chk' }, remember, h('span', {}, 'Auf diesem Gerät merken (verschlüsselt mit PIN)')),
-          pinRow,
+          h('label', { class: 'chk' }, remember, h('span', {}, 'Auf diesem Gerät merken (verschlüsselt)')),
           go)),
       msg,
       h('p', { class: 'login-foot' }, `Nur das GitHub-Konto ${ADMIN.login} kommt hinein. Der Token bleibt in diesem Browser und geht nur an api.github.com.`))));
-  (remembered ? quickPin : tokenIn).focus();
+  tokenIn.focus();
 }
 
 function ghIcon() {
@@ -139,19 +126,19 @@ function ghIcon() {
   return s;
 }
 
-async function signIn(token, { remember = false, pin = '' }) {
+async function signIn(token, { remember = false }) {
   const client = new GitHub(token);
   const { user } = await client.verify();
   gh = client; me = user;
-  if (remember) await vault.save(token, pin);
+  if (remember) await vault.save(token);
   vault.setSession(token);
   await loadAll();
   startIdle();
   render();
 }
 
-function signOut(reason = '') {
-  sessionStorage.removeItem('wp-admin-token');
+function signOut(reason = '', forget = true) {
+  if (forget) vault.clear(); else sessionStorage.removeItem('wp-admin-token');
   gh = null; me = null; base = null;
   loginView(reason);
 }
@@ -159,7 +146,7 @@ function signOut(reason = '') {
 // Lock after 30 minutes without input.
 let idleTimer = null;
 function startIdle() {
-  const reset = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (!dirty()) signOut('Nach 30 Minuten ohne Eingabe abgemeldet.'); else reset(); }, 30 * 60 * 1000); };
+  const reset = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (vault.has()) return; if (!dirty()) signOut('Nach 30 Minuten ohne Eingabe abgemeldet.', false); else reset(); }, 30 * 60 * 1000); };
   for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, reset, { passive: true });
   reset();
 }
@@ -904,10 +891,10 @@ function viewSecurity(main) {
       row('Zugang geprüft', 'GitHub-Konto-ID und Schreibrecht auf das Repository, bei jeder Anmeldung'),
       row('Token läuft ab', days == null ? 'unbekannt' : days < 0 ? 'abgelaufen' : `in ${days} Tagen (${exp.toLocaleDateString('de-DE')})`),
       row('Token-Art', gh.scopes != null ? h('span', { class: 'warn' }, `Klassischer Token mit Rechten „${gh.scopes || 'keine'}“. Besser: Fine-grained Token nur für dieses Repository.`) : 'Fine-grained, nur für dieses Repository'),
-      row('Dieses Gerät', vault.has() ? 'gemerkt, Token mit PIN verschlüsselt' : 'nicht gemerkt, Token verschwindet beim Schließen des Tabs'),
-      row('Automatisch sperren', 'nach 30 Minuten ohne Eingabe')),
+      row('Dieses Gerät', vault.has() ? 'gemerkt: Token mit AES-256 verschlüsselt, Schlüssel nicht auslesbar im Browser gespeichert. Abmelden löscht beides.' : 'nicht gemerkt, Token verschwindet beim Schließen des Tabs'),
+      row('Automatisch sperren', vault.has() ? 'aus, solange das Gerät gemerkt ist' : 'nach 30 Minuten ohne Eingabe')),
     h('div', { class: 'row' },
-      vault.has() ? h('button', { type: 'button', class: 'btn', onclick: () => { vault.clear(); vault.setSession(gh.token); toast('Gemerkter Zugang gelöscht.'); render(); } }, 'Gemerkten Zugang löschen') : null,
+      vault.has() ? h('button', { type: 'button', class: 'btn', onclick: () => { vault.clear(); vault.setSession(gh.token); toast('Gemerkter Zugang gelöscht.'); render(); } }, 'Gerät vergessen') : h('button', { type: 'button', class: 'btn', onclick: async () => { await vault.save(gh.token); toast('Dieses Gerät ist jetzt gemerkt.'); render(); } }, 'Dieses Gerät merken'),
       h('a', { class: 'btn', href: 'https://github.com/settings/personal-access-tokens', target: '_blank', rel: 'noopener noreferrer' }, 'Token bei GitHub verwalten oder widerrufen'),
       h('a', { class: 'btn', href: TOKEN_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Neuen Token erzeugen')));
 }
