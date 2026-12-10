@@ -7,6 +7,7 @@ import {
   normalizeContent, categoryTree, newId, summarize,
 } from '../shared.js';
 import { GitHub, GitHubError, vault, TOKEN_URL, fileBase64 } from './github.js';
+import { THEMES, palette } from '../palette.js';
 
 if (window.top !== window.self) { document.documentElement.textContent = ''; throw new Error('Eingebettet nicht erlaubt'); }
 
@@ -241,20 +242,144 @@ function choiceCards(options, value, onChange) {
   draw(value);
   return wrap;
 }
-function colorField(value, onChange, allowEmpty = false) {
-  const text = h('input', { class: 'in in-hex', value: value || '', placeholder: allowEmpty ? 'Standard' : '#ff5b1f', maxlength: 7 });
-  const pick = h('input', { type: 'color', class: 'in-color', value: value || '#ff5b1f' });
-  pick.addEventListener('input', () => { text.value = pick.value; onChange(pick.value); });
-  text.addEventListener('change', () => {
-    const v = text.value.trim();
-    if (!v && allowEmpty) { onChange(''); return; }
-    if (/^#[0-9a-f]{6}$/i.test(v)) { pick.value = v; onChange(v.toLowerCase()); } else text.value = value || '';
-  });
-  return h('span', { class: 'color-f' }, pick, text,
-    h('span', { class: 'presets' }, ['#ff5b1f', '#e8b931', '#3fb27f', '#2f8fe0', '#8b5cf6', '#ec4899', '#ece8df'].map(c =>
-      h('button', { type: 'button', class: 'preset', '--c': c, title: c, onclick: () => { pick.value = c; text.value = c; onChange(c); } }))),
-    allowEmpty ? h('button', { type: 'button', class: 'lnk', onclick: () => { text.value = ''; onChange(''); } }, 'Standard') : null);
+// ---------------------------------------------------------------- colour picker
+// Own picker instead of <input type=color>: that one looks and works differently
+// on every phone. Saturation/brightness field plus hue bar, driven by pointer
+// events (finger, pen, mouse) and arrow keys.
+const hsvToHex = (hh, ss, vv) => {
+  const f = n => { const k = (n + hh / 60) % 6; return vv - vv * ss * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return '#' + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('');
+};
+function hexToHsv(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(x => x / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  let hh = 0;
+  if (d) hh = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(hh * 60 + 360) % 360, max ? d / max : 0, max];
 }
+const HEX = /^#?[0-9a-f]{6}$/i;
+
+function colorPicker(value, onChange) {
+  let [hu, sa, va] = hexToHsv(HEX.test(value || '') ? value : '#4f8a8b');
+  let frame = 0;
+  const svThumb = h('span', { class: 'cp-thumb', role: 'slider', tabindex: 0, 'aria-label': 'Sättigung und Helligkeit' });
+  const sv = h('div', { class: 'cp-sv' }, svThumb);
+  const hueThumb = h('span', { class: 'cp-thumb', role: 'slider', tabindex: 0, 'aria-label': 'Farbton', 'aria-valuemin': 0, 'aria-valuemax': 360 });
+  const hue = h('div', { class: 'cp-hue' }, hueThumb);
+  const chip = h('span', { class: 'cp-chip', 'aria-hidden': 'true' });
+  const hex = h('input', { class: 'in in-hex', maxlength: 7, spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Hex-Code' });
+  const current = () => hsvToHex(hu, sa, va);
+  const draw = (typing = false) => {
+    const c = current();
+    sv.style.setProperty('--h', hu);
+    svThumb.style.left = `${sa * 100}%`; svThumb.style.top = `${(1 - va) * 100}%`;
+    svThumb.style.background = c;
+    hueThumb.style.left = `${(hu / 360) * 100}%`;
+    hueThumb.style.background = hsvToHex(hu, 1, 1);
+    hueThumb.setAttribute('aria-valuenow', Math.round(hu));
+    svThumb.setAttribute('aria-valuetext', c);
+    chip.style.background = c;
+    if (!typing) hex.value = c;
+  };
+  const emit = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => onChange(current())); };
+  const drag = (el, move) => {
+    el.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      const at = ev => { const r = el.getBoundingClientRect(); move(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))); draw(); emit(); };
+      at(e);
+      const up = () => { el.removeEventListener('pointermove', at); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+      el.addEventListener('pointermove', at);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+      el.querySelector('.cp-thumb').focus({ preventScroll: true });
+    });
+  };
+  drag(sv, (x, y) => { sa = x; va = 1 - y; });
+  drag(hue, x => { hu = Math.min(359.9, x * 360); });
+  const keys = (el, fn) => el.addEventListener('keydown', e => {
+    const step = e.shiftKey ? 10 : 1;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+    if (!d) return;
+    e.preventDefault(); fn(...d); draw(); emit();
+  });
+  keys(svThumb, (dx, dy) => { sa = Math.min(1, Math.max(0, sa + dx / 100)); va = Math.min(1, Math.max(0, va + dy / 100)); });
+  keys(hueThumb, (dx, dy) => { hu = (hu + dx + dy + 360) % 360; });
+  hex.addEventListener('input', () => {
+    const v = hex.value.trim();
+    if (!HEX.test(v)) return;
+    [hu, sa, va] = hexToHsv(v.startsWith('#') ? v : '#' + v);
+    draw(true); emit();
+  });
+  hex.addEventListener('blur', () => draw());
+  draw();
+  const el = h('div', { class: 'cp' }, sv, hue, h('div', { class: 'cp-row' }, chip, hex));
+  el.set = v => { if (HEX.test(v || '')) { [hu, sa, va] = hexToHsv(v); draw(); } };
+  return el;
+}
+
+// Accent for a pack or folder: empty = colour of the theme.
+function colorField(value, onChange, allowEmpty = false) {
+  let cur = value || '';
+  const swatch = h('button', { type: 'button', class: 'cf-swatch', 'aria-expanded': 'false', title: 'Farbe wählen' });
+  const label = h('span', { class: 'mono' });
+  const picker = colorPicker(cur, v => set(v, false));
+  const pop = h('div', { class: 'cf-pop', hidden: true }, picker);
+  const set = (v, sync = true) => {
+    cur = v;
+    swatch.style.background = v || '';
+    swatch.classList.toggle('cf-empty', !v);
+    label.textContent = v ? v.toUpperCase() : 'Farbe vom Farbthema';
+    if (sync && v) picker.set(v);
+    onChange(v);
+  };
+  swatch.addEventListener('click', () => { pop.hidden = !pop.hidden; swatch.setAttribute('aria-expanded', String(!pop.hidden)); if (!pop.hidden && !cur) set(picker.querySelector('.in-hex').value); });
+  swatch.style.background = cur;
+  swatch.classList.toggle('cf-empty', !cur);
+  label.textContent = cur ? cur.toUpperCase() : 'Farbe vom Farbthema';
+  // the field sits inside a <label>: a click on the picker must not "press" the swatch
+  return h('span', { class: 'color-f', onclick: e => { if (!e.target.closest('button, input')) e.preventDefault(); } },
+    h('span', { class: 'row' }, swatch, label,
+      h('span', { class: 'presets' }, THEMES.map(t => {
+        const c = palette({ palette: t[0] }).dark.accent;
+        return h('button', { type: 'button', class: 'preset', '--c': c, title: t[1], 'aria-label': t[1], onclick: () => set(c) });
+      })),
+      allowEmpty ? h('button', { type: 'button', class: 'lnk', onclick: () => { set(''); pop.hidden = true; swatch.setAttribute('aria-expanded', 'false'); } }, 'Zurücksetzen') : null),
+    pop);
+}
+
+// Theme cards: each shows the page in its dark and light look.
+function paletteField(f, value, custom, onPalette, onCustom) {
+  let cur = value;
+  let own = custom;
+  const mock = design => {
+    const p = palette(design);
+    return h('span', { class: 'pal-mock', 'aria-hidden': 'true' }, ['dark', 'light'].map(m => h('span', {
+      class: 'pal-half', '--bg': p[m].bg, '--bg2': p[m]['bg-2'], '--ink': p[m].ink, '--mute': p[m].mute, '--acc': p[m].accent,
+    }, h('i', { class: 'pm-t' }), h('i', { class: 'pm-l' }), h('i', { class: 'pm-c' }), h('i', { class: 'pm-b' }))));
+  };
+  const grid = h('div', { class: 'pals', role: 'radiogroup', 'aria-label': f.label });
+  const sw = h('div', { class: 'pal-own' });
+  const draw = () => {
+    grid.replaceChildren(...f.options.map(([id, name, desc]) => h('button', {
+      type: 'button', class: 'choice pal', role: 'radio', 'aria-checked': String(id === cur), 'data-id': id,
+      onclick: () => { cur = id; onPalette(id); draw(); },
+    }, mock({ palette: id, custom: own }), h('b', {}, name), h('small', {}, desc))));
+    sw.hidden = cur !== 'custom';
+  };
+  const picker = colorPicker(own, v => {
+    own = v;
+    onCustom(v);
+    const card = grid.querySelector('[data-id="custom"]');
+    card?.querySelector('.pal-mock').replaceWith(mock({ palette: 'custom', custom: v }));
+  });
+  sw.append(h('p', { class: 'f-h' }, 'Im Feld ziehen oder Hex-Code eintippen. Hintergrund und Schrift bekommen einen Hauch dieser Farbe, für Hell und Dunkel wird sie automatisch lesbar angepasst.'), picker);
+  draw();
+  return h('div', { class: 'f' }, h('span', { class: 'f-l' }, f.label), grid, sw);
+}
+
 function toast(text, kind = '') {
   const t = h('div', { class: `toast ${kind}` }, text);
   document.body.append(t);
@@ -996,7 +1121,9 @@ function viewDesign(main) {
     renderBar(); refresh();
   };
   const groups = SCHEMA.map(g => h('section', { class: 'sec sec-set', 'data-cat': DESIGN_CATS.find(c => c[3].includes(g.group))?.[0] || 'extra' }, h('h2', {}, h('span', { class: 'sec-n' }, g.icon), g.group),
-    g.items.map(f => control(f, getPath(settings, f.key), set(f), list))));
+    g.items.filter(f => !f.inline).map(f => f.type === 'palette'
+      ? paletteField(f, getPath(settings, f.key), settings.design.custom, set(f), set(SCHEMA.flatMap(x => x.items).find(x => x.key === 'design.custom')))
+      : control(f, getPath(settings, f.key), set(f), list))));
   const device = h('div', { class: 'seg' }, [['desk', 'Desktop'], ['phone', 'Handy']].map(([d, l]) => h('button', {
     type: 'button', 'aria-pressed': String(d === 'desk'), onclick: e => { device.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); frame.parentElement.dataset.device = d; },
   }, l)));

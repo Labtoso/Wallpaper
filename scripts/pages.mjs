@@ -2,6 +2,7 @@
 // GitHub Pages with their own title and preview image, plus 404, robots and sitemap.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { palette, paletteCss } from '../src/palette.js';
 
 export const ORIGIN = 'https://wallpaper.labtoso.de';
 
@@ -19,9 +20,10 @@ export function pageHtml(template, { settings, title, description, image, url, n
     image ? `<meta property="og:image" content="${esc(ORIGIN + '/' + image)}">` : '',
     `<meta name="twitter:card" content="summary_large_image">`,
     noindex ? '<meta name="robots" content="noindex">' : '',
-    s.design.accent !== '#ff5b1f' ? `<style>:root{--accent-custom:${s.design.accent}}</style>` : '',
+    `<style id="palette">${paletteCss(s.design)}</style>`,
   ].filter(Boolean).join('\n  ');
   return template
+    .replace(/<meta name="theme-color" content="[^"]*">/, `<meta name="theme-color" content="${palette(s.design).dark.bg}">`)
     .replace(/<html lang="de"[^>]*>/, `<html lang="de" data-theme="dark" data-default-theme="${s.design.theme}" data-font="${s.design.font}" data-radius="${s.design.radius}" data-intro="${s.intro.style}" data-height="${s.intro.height}">`)
     .replace(/<title>[^<]*<\/title>/, `<title>${esc(title)}</title>`)
     .replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${esc(description)}">`)
