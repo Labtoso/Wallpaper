@@ -199,7 +199,12 @@ function moveSquiggle(draw = true) {
     gsap.fromTo(sq.querySelector('path'), { strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: 0.8, ease: 'power2.out', delay: 0.15 });
     gsap.fromTo(active, { scale: 0.96 }, { scale: 1, duration: 0.7, ease: 'expo.out' });
   } else gsap.set(sq, { x, width: w });
-  active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
+  // Only scroll the tab row sideways. scrollIntoView() would also scroll the page
+  // (on phones on every resize from the address bar) and, inside the admin
+  // preview iframe, the admin page itself down to the preview.
+  const row = $('#tabs');
+  const left = x < row.scrollLeft ? x : x + active.offsetWidth > row.scrollLeft + row.clientWidth ? x + active.offsetWidth - row.clientWidth : row.scrollLeft;
+  if (left !== row.scrollLeft) row.scrollTo({ left, behavior: draw && !reduced.matches ? 'smooth' : 'auto' });
 }
 addEventListener('resize', () => moveSquiggle(false));
 
@@ -384,6 +389,12 @@ function update({ animate = true } = {}) {
   list = filtered();
   writeUrl();
   const sheet = $('#sheet');
+  // Filtering from further down the gallery: start the new results at the top
+  // of the gallery, otherwise a shorter list leaves the page at the footer.
+  if (animate) {
+    const gap = sheet.getBoundingClientRect().top - $('#controls').getBoundingClientRect().bottom;
+    if (gap < -1) window.scrollTo({ top: scrollY + gap, behavior: 'instant' });
+  }
   const before = [...sheet.children].filter(el => el._shown);
   const flip = animate && before.length && list.length <= 160 && !reduced.matches;
   const state = flip ? Flip.getState(before) : null;
