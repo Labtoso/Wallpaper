@@ -430,9 +430,11 @@ function viewUpload(main) {
   if (!upload) startUpload('new');
   const u = upload;
   const list = packs();
+  // Ensure "add" always has a real target (the select would otherwise show a pack that isn't chosen).
+  if (u.mode === 'add' && !list.some(p => p.folder === u.folder)) u.folder = (list.find(p => p.folder) || list[0])?.folder ?? null;
   main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Hochladen'),
     h('div', { class: 'seg' }, [['new', 'Neues Pack'], ['add', 'Zu Pack hinzufügen'], ['single', 'Einzelbilder']].map(([m, l]) =>
-      h('button', { type: 'button', 'aria-pressed': String(u.mode === m), onclick: () => { u.mode = m; u.folder = m === 'single' ? '' : m === 'add' ? (u.folder || list.find(p => p.folder)?.folder || '') : null; render(); } }, l)))));
+      h('button', { type: 'button', 'aria-pressed': String(u.mode === m), onclick: () => { u.mode = m; u.folder = m === 'single' ? '' : m === 'add' ? u.folder : null; render(); } }, l)))));
 
   // 1 · files
   const drop = h('label', { class: 'drop' },
@@ -443,7 +445,7 @@ function viewUpload(main) {
   drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
 
   const target = u.mode === 'add'
-    ? field('Ziel-Pack', select(list.filter(p => p.folder).map(p => [p.folder, `${p.name} · ${p.motifs.length} Motive`]), u.folder, v => { u.folder = v; render(); }))
+    ? field('Ziel-Pack', select(list.map(p => [p.folder, `${p.folder ? p.name : ROOT_PACK} · ${p.motifs.length} Motive`]), u.folder, v => { u.folder = v; render(); }))
     : null;
 
   main.append(section('1', 'Bilder', target, drop, u.items.length ? previewGrid(u) : null));
@@ -468,9 +470,8 @@ function viewUpload(main) {
     h('div', { class: 'names', id: 'names' })));
   updateNames();
 
-  const tooBig = u.items.some(i => i.file.size > LIMIT);
   main.append(h('div', { class: 'actions', id: 'up-actions' },
-    tooBig ? h('p', { class: 'err' }, 'Dateien über 100 MB nimmt GitHub nicht an. Bitte entfernen oder verkleinern.') : null,
+    h('p', { class: 'muted why', id: 'up-why', role: 'status' }),
     h('button', { type: 'button', class: 'btn', onclick: () => stage(false) }, 'Vormerken'),
     h('button', { type: 'button', class: 'btn btn-main', onclick: () => stage(true) }, 'Jetzt veröffentlichen')));
   syncReady();
@@ -480,8 +481,19 @@ function syncReady() {
   const u = upload;
   const box = $('#up-actions');
   if (!u || !box) return;
-  const ready = u.items.length && (u.mode !== 'new' || u.name.trim()) && (u.mode !== 'add' || u.folder) && !u.items.some(i => i.file.size > LIMIT);
-  box.querySelectorAll('button').forEach(b => { b.disabled = !ready; });
+  const why = uploadBlocker(u);
+  box.querySelectorAll('button').forEach(b => { b.disabled = Boolean(why); });
+  const note = $('#up-why');
+  if (note) { note.textContent = why; note.hidden = !why; note.classList.toggle('err', /100 MB/.test(why)); }
+}
+
+// Returns why the upload can't be published yet, or '' when it can.
+function uploadBlocker(u) {
+  if (!u.items.length) return 'Erst Bilder auswählen.';
+  if (u.mode === 'new' && !u.name.trim()) return 'Name des Packs fehlt (Abschnitt 2).';
+  if (u.mode === 'add' && !packs().some(p => p.folder === u.folder)) return 'Bitte oben einen Ziel-Pack wählen.';
+  if (u.items.some(i => i.file.size > LIMIT)) return 'Dateien über 100 MB nimmt GitHub nicht an. Bitte entfernen oder verkleinern.';
+  return '';
 }
 
 const section = (n, title, ...children) => h('section', { class: 'sec' }, h('h2', {}, h('span', { class: 'sec-n' }, n), title), children);

@@ -176,7 +176,7 @@ select.in { cursor: pointer; }
 .sec-n { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font: 700 14px/1 var(--mono); }
 .sub-h { font-size: 1.15rem; margin: 22px 0 12px; padding-top: 18px; border-top: 1px dashed var(--line); }
 .actions { position: relative; display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; align-items: center; }
-.actions .err { margin: 0 auto 0 0; }
+.actions .err, .actions .why { margin: 0 auto 0 0; }
 
 .drop { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 20px; border: 2px dashed var(--line); border-radius: 12px; text-align: center; cursor: pointer; transition: border-color .2s, background-color .2s; }
 .drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
