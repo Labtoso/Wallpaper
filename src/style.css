@@ -194,7 +194,7 @@ img { display: block; max-width: 100%; }
 .swatch-all { background: conic-gradient(#c8392b, #dc7a2a, #d9b52e, #4f8a3c, #2a9a92, #2f62b8, #6d4bb3, #c84f8f, #c8392b); }
 .count { white-space: nowrap; color: var(--ink); font-size: 12px; }
 .count b { color: var(--mute); font-weight: 400; }
-.sort-m, #hero-zip { display: none; }
+.sort-m, #hero-zip[hidden] { display: none; }
 
 /* ---------- Sheet ---------- */
 .sheet { display: flex; flex-wrap: wrap; gap: calc(var(--gap) * 3) var(--gap); padding: clamp(22px, 3vw, 44px) var(--pad) 80px; }
