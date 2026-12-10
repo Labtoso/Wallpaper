@@ -472,7 +472,7 @@ function optionsPanel({ motif, variant, pack, onChange, onGo, onPack }) {
       ? [out ? dims(out.w, out.h) : '', fmt.label, passthrough ? bytes(v.bytes) : ''].filter(Boolean).join(' · ')
       : passthrough ? `ZIP · ${bytes(pack.zipBytes)}` : [out ? dims(out.w, out.h) : 'Originalgröße', fmt.label, 'ZIP'].join(' · ');
     const go = h('button', { type: 'button', class: 'go', onclick: () => onGo(go, hint) },
-      h('span', {}, v ? 'Herunterladen' : 'Pack laden'), h('small', {}, info), h('span', { class: 'bar-fill' }));
+      h('span', {}, v ? 'Herunterladen' : 'Pack laden'), h('small', {}, info.split(' · ').map(x => x.replace(/ /g, '\u00a0')).join(' · ')), h('span', { class: 'bar-fill' }));
     const hint = h('p', { class: 'hint' },
       v && t && opts.mode === 'fill' ? 'Ausschnitt im Bild ziehen oder antippen, mit Regler, Mausrad oder zwei Fingern vergrößern.' :
       v && t && opts.mode === 'fit' ? 'Ränder werden in der Bildfarbe gefüllt.' :
