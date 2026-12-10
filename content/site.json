@@ -9,7 +9,7 @@
       "accent": "#ff5b1f"
     },
     "home": {
-      "featured": "minecraft-cozy-scenes"
+      "featured": "minecraft-original-scenes"
     }
   },
   "categories": [
@@ -20,30 +20,11 @@
       "parent": "",
       "description": "Blöcke, Biome und gemütliche Szenen.",
       "order": 0
-    },
-    {
-      "id": "minecraft-cozy",
-      "name": "Cozy",
-      "slug": "cozy",
-      "parent": "minecraft",
-      "description": "",
-      "order": 0
-    },
-    {
-      "id": "fotografie",
-      "name": "Fotografie",
-      "slug": "fotografie",
-      "parent": "",
-      "description": "Landschaften und Natur.",
-      "order": 1
     }
   ],
   "packs": {
-    "Minecraft Cozy Scenes": {
-      "category": "minecraft-cozy"
-    },
     "": {
-      "category": "fotografie",
+      "category": "",
       "credits": [
         {
           "name": "Unsplash",
@@ -54,6 +35,10 @@
       "license": "Unsplash-Lizenz",
       "licenseUrl": "https://unsplash.com/license",
       "hidden": true
+    },
+    "Minecraft Original Scenes": {
+      "category": "minecraft",
+      "credits": []
     }
   }
 }
