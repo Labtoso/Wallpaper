@@ -6,13 +6,13 @@
 import { cp, mkdir, readdir, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SUBJECTS, CONDITIONS, TEMPLATE } from './ai-labels.mjs';
+import { SUBJECTS, CONDITIONS, TEMPLATES } from './ai-labels.mjs';
 import { describe, unit } from '../src/admin/ai-describe.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'dist', 'ai');
 const cacheDir = path.join(root, '.cache', 'ai');
-const MODELS = ['Xenova/mobileclip_s0', 'Xenova/clip-vit-base-patch32'];
+const MODELS = (process.env.AI_MODELS || 'Xenova/clip-vit-base-patch32,Xenova/mobileclip_s0').split(',');
 const FILES = ['config.json', 'preprocessor_config.json', 'onnx/vision_model_quantized.onnx'];
 
 const tf = await import('@huggingface/transformers');
@@ -29,9 +29,14 @@ async function embedTexts(model, texts) {
   const { text_embeds } = await textModel(inputs);
   return text_embeds.tolist().map(unit);
 }
+// Averages the embeddings of all templates per phrase.
+async function embedEnsemble(model, phrases) {
+  const all = await embedTexts(model, phrases.flatMap(p => TEMPLATES.map(t => t.replace('{}', p))));
+  return phrases.map((_, i) => unit(all.slice(i * TEMPLATES.length, (i + 1) * TEMPLATES.length).reduce((acc, v) => acc.map((x, j) => x + v[j]))));
+}
 
 async function prepare(model) {
-  const subjects = await embedTexts(model, SUBJECTS.map(([en]) => TEMPLATE.replace('{}', en)));
+  const subjects = await embedEnsemble(model, SUBJECTS.map(([en]) => en));
   const conditions = await embedTexts(model, CONDITIONS.map(([en]) => en));
   const processor = await AutoProcessor.from_pretrained(model);
   const vision = await CLIPVisionModelWithProjection.from_pretrained(model, { dtype: 'q8' });
@@ -40,20 +45,33 @@ async function prepare(model) {
     subjects: SUBJECTS.map(([, de], i) => [de, round(subjects[i])]),
     conditions: CONDITIONS.map(([, de], i) => [de, round(conditions[i])]),
   };
-  // self-test on a few gallery images so CI shows what the model says
-  const assets = path.join(root, 'assets');
-  const imgs = [];
-  for (const d of [assets, ...(await readdir(assets, { withFileTypes: true })).filter(e => e.isDirectory()).map(e => path.join(assets, e.name))]) {
-    const f = (await readdir(d)).find(n => /\.(jpe?g|png|webp)$/i.test(n));
-    if (f) imgs.push(path.join(d, f));
-  }
+  // self-test on gallery images with known content, so CI shows what the model says
   const results = [];
-  for (const file of imgs.slice(0, 6)) {
+  for (const file of await sampleImages()) {
     const image = await RawImage.read(file);
     const { image_embeds } = await vision(await processor(image));
-    results.push(`${path.basename(file)} → ${describe(unit(image_embeds.tolist()[0]), labels).title}`);
+    const r = describe(unit(image_embeds.tolist()[0]), labels);
+    results.push(`${path.basename(file)} → ${r.title} (${Math.round(r.confidence * 100)} %)`);
   }
   return { labels, results };
+}
+
+async function sampleImages() {
+  const assets = path.join(root, 'assets');
+  const out = [];
+  for (const d of [assets, ...(await readdir(assets, { withFileTypes: true })).filter(e => e.isDirectory()).map(e => path.join(assets, e.name))]) {
+    const names = (await readdir(d)).filter(n => /\.(jpe?g|png|webp)$/i.test(n) && !/thumb|_1140x|9x16/.test(n));
+    out.push(...names.slice(0, process.env.AI_COMPARE ? 12 : 3).map(n => path.join(d, n)));
+  }
+  return out;
+}
+
+if (process.env.AI_COMPARE) {
+  for (const model of MODELS) {
+    try { const { results } = await prepare(model); console.log(`::notice::${model}: ${results.join(' | ')}`); }
+    catch (e) { console.log(`::warning::${model}: ${e.message}`); }
+  }
+  process.exit(0);
 }
 
 let done = null;

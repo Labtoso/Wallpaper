@@ -53,4 +53,6 @@ export const CONDITIONS = [
   ['a photo taken in snow', 'im Schnee'],
 ];
 
-export const TEMPLATE = 'a wallpaper of {}';
+// Prompt ensemble: each subject is described in several ways and averaged,
+// which makes CLIP noticeably more reliable (also for game screenshots).
+export const TEMPLATES = ['a photo of {}', 'a painting of {}', 'a screenshot of a video game showing {}', 'a 3d render of {}', 'a wallpaper of {}'];

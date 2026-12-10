@@ -10,7 +10,7 @@ export function describe(img, labels) {
   };
   const [subject, p] = softmax(score(labels.subjects))[0];
   const [cond, pc] = softmax(score(labels.conditions))[0];
-  const title = cond && pc > 0.6 && !subject.includes(' ') ? `${subject} ${cond}` : subject;
+  const title = cond && pc > 0.75 && !subject.includes(' ') ? `${subject} ${cond}` : subject;
   return { title, confidence: Math.round(p * 100) / 100 };
 }
 export const unit = v => { const n = Math.hypot(...v) || 1; return v.map(x => x / n); };
