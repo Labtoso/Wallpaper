@@ -1,0 +1,31 @@
+# Checks the free image description of the admin with the real model in a real browser.
+name: KI-Check
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["scripts/ai-*.mjs", "src/admin/ai-*.js", "tests/e2e/**", ".github/workflows/ai-check.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: ai-check-${{ hashFiles('scripts/ai-prepare.mjs') }}
+          restore-keys: ai-check-
+      - run: npm run build
+      - run: node scripts/ai-prepare.mjs
+      - run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      - run: node tests/e2e/ai-upload.cjs

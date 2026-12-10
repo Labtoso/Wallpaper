@@ -47,13 +47,14 @@ export const NAME_SCHEMES = [
   ['{name}', 'Originalname behalten'],
   ['{pack}-{nr}', 'Pack + Nummer'],
   ['{kategorie}-{pack}-{nr}', 'Kategorie + Pack + Nummer'],
+  ['{ki}-{nr}', 'KI-Beschreibung + Nummer'],
   ['{titel}', 'Aus dem Titel'],
   ['{datum}-{nr}', 'Datum + Nummer'],
 ];
-export function applyScheme(scheme, { pack = '', nr = 1, name = '', title = '', date = '', category = '', digits = 2 }) {
+export function applyScheme(scheme, { pack = '', nr = 1, name = '', title = '', ai = '', date = '', category = '', digits = 2 }) {
   const map = {
     pack: slugify(pack), nr: String(nr).padStart(digits, '0'), name: safeName(name).replace(/\s+/g, '-'),
-    titel: slugify(title || name), datum: date, kategorie: slugify(category || 'ohne'),
+    titel: slugify(title || ai || name), ki: slugify(ai || name), datum: date, kategorie: slugify(category || 'ohne'),
   };
   const out = String(scheme || '{name}').replace(/\{(\w+)\}/g, (_, k) => map[k] ?? '');
   return safeName(out).replace(/\s+/g, '-') || map.nr;
@@ -61,7 +62,7 @@ export function applyScheme(scheme, { pack = '', nr = 1, name = '', title = '', 
 export function applyTitle(scheme, ctx) {
   if (!scheme) return '';
   return String(scheme).replace(/\{(\w+)\}/g, (_, k) => ({
-    pack: ctx.pack, nr: String(ctx.nr), name: humanTitle(ctx.name || '', ctx.pack), kategorie: ctx.category || '',
+    pack: ctx.pack, nr: String(ctx.nr), name: humanTitle(ctx.name || '', ctx.pack), ki: ctx.ai || humanTitle(ctx.name || '', ctx.pack), kategorie: ctx.category || '',
   })[k] ?? '').trim();
 }
 
