@@ -93,7 +93,7 @@ Bei jeder Anmeldung prüft die Seite über die GitHub-API, dass der Token zur Ko
 - Alle Änderungen sammeln sich unten in einer Leiste und gehen mit einem Commit live. Die Commit-Nachricht ist optional; leer wird sie aus den Änderungen erzeugt („Pack „X“ mit 12 Bilder in Minecraft › Collectibles hinzugefügt“). Commits laufen unter der Identität github-actions[bot].
 - Verlauf mit Build-Status, Sicherheit mit Ablaufdatum des Tokens.
 - Live-Seite: zeigt die veröffentlichte Seite (oder mit noch nicht veröffentlichten Änderungen) in Desktop-, Tablet- oder Handy-Größe, mit Build-Status und automatischem Neuladen nach dem Build.
-- Am Handy sind die Bereiche in vier große Tabs gruppiert (Start, Inhalte, Seite, Konto), mit großen Unter-Tabs oben.
+- Am Handy sind die Bereiche in vier große Tabs gruppiert (Start, Inhalte, Seite, Konto), mit großen Unter-Tabs oben. Die Design-Einstellungen sind dort in vier Kategorien aufgeteilt (Start & Look, Galerie & Packs, Ordner, Extras).
 
 Alles, was nicht aus Bildern besteht, liegt in `content/site.json` und wird beim Build in `manifest.json` übernommen.
 
