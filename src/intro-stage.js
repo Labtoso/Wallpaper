@@ -29,7 +29,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     el.className = 'st-layer';
     el.style.setProperty('--c', v.average);
     const img = new Image();
-    img.alt = ''; img.decoding = 'async'; img.draggable = false;
+    img.alt = ''; img.decoding = 'sync'; img.draggable = false;
     img.src = v.preview;
     el.append(img);
     return { el, img, m };
@@ -45,7 +45,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       b.className = 'st-thumb';
       b.style.setProperty('--c', v.average);
       b.setAttribute('aria-label', `${m.title} zeigen`);
-      const img = new Image(); img.src = v.thumb; img.alt = '';
+      const img = new Image(); img.decoding = 'sync'; img.src = v.thumb; img.alt = '';
       b.append(img);
       b.addEventListener('click', e => { e.stopPropagation(); go((i + 1 + k) % pool.length); });
       return b;

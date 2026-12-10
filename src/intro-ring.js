@@ -35,7 +35,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       el.setAttribute('aria-label', `${m.title} öffnen`);
       el.style.setProperty('--c', v.average);
       const img = document.createElement('img');
-      img.src = v.thumb; img.alt = ''; img.draggable = false; img.decoding = 'async';
+      img.src = v.thumb; img.alt = ''; img.draggable = false; img.decoding = 'sync';
       const shade = document.createElement('span');
       shade.className = 'rshade';
       el.append(img, shade);
