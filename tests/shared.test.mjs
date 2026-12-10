@@ -29,6 +29,9 @@ test('categories nest by parent and build paths', () => {
 test('naming schemes', () => {
   assert.equal(applyScheme('{pack}-{nr}', { pack: 'Grüne Weite', nr: 3 }), 'gruene-weite-03');
   assert.equal(applyScheme('{name}', { name: 'a/b:c' }), 'abc');
+  assert.equal(applyScheme('{ki}-{nr}', { ai: 'Kirschblütenwald bei Nacht', nr: 2 }), 'kirschbluetenwald-bei-nacht-02');
+  assert.equal(applyScheme('{ki}', { name: 'IMG_1' }), 'img-1');
+  assert.equal(applyTitle('{ki} #{nr}', { ai: 'Schneeberge', nr: 4 }), 'Schneeberge #4');
   assert.equal(applyTitle('{pack} #{nr}', { pack: 'Cozy', nr: 4 }), 'Cozy #4');
   assert.equal(safeName('  ..Pack: <1>  '), 'Pack 1');
 });

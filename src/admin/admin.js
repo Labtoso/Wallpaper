@@ -444,7 +444,7 @@ async function loadRuns(card, poll = false) {
 // ---------------------------------------------------------------- views: upload
 function startUpload(mode, folder = null) {
   upload = {
-    mode, folder: folder ?? (mode === 'single' ? '' : null), items: [], scheme: '{name}', titleScheme: '', digits: 2,
+    mode, folder: folder ?? (mode === 'single' ? '' : null), items: [], scheme: '{name}', titleScheme: '', titleMode: 'ai', ai: new Map(), digits: 2,
     meta: { title: '', category: '', description: '', credits: [], source: '', license: '', licenseUrl: '', layout: '', header: '', captions: '', accent: '', unlisted: false, tags: [] },
     name: '', featured: false, cover: null,
   };
@@ -484,14 +484,18 @@ function viewUpload(main) {
 
   // naming
   const customScheme = !NAME_SCHEMES.some(([s]) => s === u.scheme);
-  const schemeIn = input(u.scheme, v => { u.scheme = v || '{name}'; updateNames(); }, { placeholder: '{pack}-{nr}', hidden: !customScheme });
+  const titleIn = input(u.titleScheme, v => { u.titleScheme = v; updateNames(); runAi(); }, { placeholder: '{ki} #{nr}', hidden: u.titleMode !== 'custom' });
+  const schemeIn = input(u.scheme, v => { u.scheme = v || '{name}'; updateNames(); runAi(); }, { placeholder: '{pack}-{nr}', hidden: !customScheme });
   main.append(section(u.mode === 'new' ? '3' : '2', 'Benennung',
     h('div', { class: 'grid2' },
       field('Dateinamen', h('div', {}, select([...NAME_SCHEMES, ['custom', 'Eigenes Schema …']], customScheme ? 'custom' : u.scheme, v => {
         if (v === 'custom') { schemeIn.hidden = false; schemeIn.focus(); return; }
-        schemeIn.hidden = true; u.scheme = v; updateNames();
-      }), schemeIn), 'Platzhalter: {pack} {nr} {name} {titel} {datum} {kategorie}. Größenangaben wie _3840x2160 hängen automatisch an, damit Desktop- und Handy-Version zusammenbleiben.'),
-      field('Bildtitel auf der Seite', input(u.titleScheme, v => { u.titleScheme = v; updateNames(); }, { placeholder: 'Automatisch aus dem Dateinamen' }), 'Leer lassen für automatische Titel, oder z. B. „{pack} #{nr}“. Titel lassen sich unten einzeln ändern.')),
+        schemeIn.hidden = true; u.scheme = v; updateNames(); runAi();
+      }), schemeIn), 'Platzhalter: {pack} {nr} {name} {ki} {titel} {datum} {kategorie}. Größenangaben wie _3840x2160 hängen automatisch an, damit Desktop- und Handy-Version zusammenbleiben.'),
+      field('Bildtitel auf der Seite', h('div', {},
+        select(TITLE_MODES, u.titleMode, v => { u.titleMode = v; titleIn.hidden = v !== 'custom'; if (v === 'custom') titleIn.focus(); updateNames(); runAi(); }),
+        titleIn), 'Die KI läuft kostenlos direkt in deinem Browser und schaut sich jedes Bild an. Platzhalter fürs eigene Schema: {ki} {pack} {nr} {name} {kategorie}. Titel lassen sich unten einzeln ändern.')),
+    h('p', { class: 'muted ai-status', id: 'ai-status', role: 'status', hidden: true }),
     h('div', { class: 'names', id: 'names' })));
   updateNames();
 
@@ -500,6 +504,7 @@ function viewUpload(main) {
     h('button', { type: 'button', class: 'btn', onclick: () => stage(false) }, 'Vormerken'),
     h('button', { type: 'button', class: 'btn btn-main', onclick: () => stage(true) }, 'Jetzt veröffentlichen')));
   syncReady();
+  aiStatus();
 }
 
 function syncReady() {
@@ -518,7 +523,57 @@ function uploadBlocker(u) {
   if (u.mode === 'new' && !u.name.trim()) return 'Name des Packs fehlt (Abschnitt 2).';
   if (u.mode === 'add' && !packs().some(p => p.folder === u.folder)) return 'Bitte oben einen Ziel-Pack wählen.';
   if (u.items.some(i => i.file.size > LIMIT)) return 'Dateien über 100 MB nimmt GitHub nicht an. Bitte entfernen oder verkleinern.';
+  if (aiNeeded(u) && !ai.failed && uploadGroups(u).some(g => !u.ai.has(g.key))) return 'Die KI beschreibt noch die Bilder …';
   return '';
+}
+
+// ---------------------------------------------------------------- free image description (KI)
+const TITLE_MODES = [['ai', 'KI beschreibt das Bild (2–3 Wörter)'], ['original', 'Originalname behalten'], ['file', 'Aus dem Dateinamen (aufgeräumt)'], ['custom', 'Eigenes Schema …']];
+const ai = { worker: null, busy: false, failed: '', progress: 0, waiting: new Map(), seq: 0 };
+const aiNeeded = u => u.titleMode === 'ai' || /\{ki\}/.test(u.scheme) || (u.titleMode === 'custom' && /\{ki\}/.test(u.titleScheme));
+
+function aiDescribe(file) {
+  if (!ai.worker) {
+    ai.worker = new Worker('/src/admin/ai-worker.js', { type: 'module' });
+    ai.worker.onmessage = ({ data }) => {
+      if (data.type === 'progress') { ai.progress = data.value; aiStatus(); return; }
+      ai.waiting.get(data.id)?.(data); ai.waiting.delete(data.id);
+    };
+    ai.worker.onerror = e => { ai.failed = e.message || 'Worker-Fehler'; for (const done of ai.waiting.values()) done({ error: ai.failed }); ai.waiting.clear(); };
+  }
+  const id = ++ai.seq;
+  return new Promise(resolve => { ai.waiting.set(id, resolve); ai.worker.postMessage({ id, file }); });
+}
+
+// Describes every motif that has no description yet, one after another.
+async function runAi() {
+  const u = upload;
+  if (!u || ai.busy || ai.failed || !aiNeeded(u)) { aiStatus(); return; }
+  ai.busy = true;
+  try {
+    for (let g; u === upload && (g = uploadGroups(u).find(x => !u.ai.has(x.key)));) {
+      aiStatus();
+      const r = await aiDescribe(g.items[0].file);
+      if (r.error) { ai.failed = r.error; break; }
+      u.ai.set(g.key, r);
+      updateNames();
+    }
+  } finally { ai.busy = false; }
+  aiStatus(); syncReady();
+}
+
+function aiStatus() {
+  const el = $('#ai-status'); const u = upload;
+  if (!el || !u) return;
+  const groups = uploadGroups(u);
+  const done = groups.filter(g => u.ai.has(g.key)).length;
+  let text = '';
+  if (!aiNeeded(u) || !groups.length) text = '';
+  else if (ai.failed) text = `KI gerade nicht verfügbar (${ai.failed}). Titel kommen aus dem Dateinamen.`;
+  else if (done < groups.length) text = ai.progress && ai.progress < 100 && !done ? `KI wird geladen … ${ai.progress} % (nur beim ersten Mal)` : `KI beschreibt die Bilder … ${done} von ${groups.length}`;
+  else text = `✓ KI hat ${groups.length} ${groups.length === 1 ? 'Bild' : 'Bilder'} beschrieben. Titel unten jederzeit änderbar.`;
+  el.textContent = text; el.hidden = !text;
+  syncReady();
 }
 
 const section = (n, title, ...children) => h('section', { class: 'sec' }, h('h2', {}, h('span', { class: 'sec-n' }, n), title), children);
@@ -534,6 +589,7 @@ async function addFiles(fileList) {
   }
   if (u.mode === 'new' && !u.name && files[0]?.webkitRelativePath) u.name = files[0].webkitRelativePath.split('/')[0];
   render();
+  runAi();
 }
 
 // Groups uploaded files into motifs (desktop + phone version = one motif).
@@ -558,9 +614,10 @@ function plannedFiles(u) {
   const out = [];
   uploadGroups(u).forEach((g, i) => {
     const nr = startNr + i;
-    const ctx = { pack: packName, nr, name: g.base, title: g.items[0].title, date: today(), category: catName(u.meta.category).split(' › ').pop() || '', digits: u.digits };
+    const ai = u.ai.get(g.key)?.title || '';
+    const ctx = { pack: packName, nr, name: g.base, title: g.items[0].title, ai, date: today(), category: catName(u.meta.category).split(' › ').pop() || '', digits: u.digits };
     const stem = u.scheme === '{name}' ? null : applyScheme(u.scheme, ctx);
-    const title = g.items[0].title || applyTitle(u.titleScheme, ctx);
+    const title = g.items[0].title || ({ ai, original: g.items[0].file.name.replace(/\.[^.]+$/, ''), custom: applyTitle(u.titleScheme, ctx) })[u.titleMode] || '';
     g.items.forEach(it => {
       const ext = it.file.name.split('.').pop().toLowerCase().replace('jpeg', 'jpg');
       let name = stem ? `${stem}${it.w ? `_${it.w}x${it.h}` : ''}.${ext}` : safeName(it.file.name);
@@ -592,7 +649,7 @@ function previewGrid(u) {
       h('figcaption', { class: it.file.size > LIMIT ? 'err' : it.file.size > 50 * MB ? 'warn' : '' },
         it.w ? `${it.w}×${it.h}` : '?', ' · ', bytes(it.file.size), it.w ? (it.w >= it.h ? ' · Desktop' : ' · Handy') : ''),
       h('button', { type: 'button', class: 'x', title: 'Entfernen', onclick: () => { URL.revokeObjectURL(it.url); u.items.splice(u.items.indexOf(it), 1); render(); } }, '×')))),
-    h('input', { class: 'in in-sm', placeholder: 'Titel (optional)', value: g.items[0].title, oninput: e => { g.items[0].title = e.target.value; updateNames(); } }),
+    h('input', { class: 'in in-sm', placeholder: u.ai.get(g.key)?.title || 'Titel (optional)', value: g.items[0].title, oninput: e => { g.items[0].title = e.target.value; updateNames(); } }),
     u.mode === 'new' ? h('button', { type: 'button', class: 'lnk', onclick: () => { u.cover = g.key; render(); } }, u.cover === g.key ? '★ Cover' : '☆ Als Cover') : null)));
 }
 

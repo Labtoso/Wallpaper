@@ -39,6 +39,16 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      # Free image description for the admin: small CLIP model, served from the site itself.
+      - name: Restore AI model cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/ai
+          key: ai-model-${{ hashFiles('scripts/ai-prepare.mjs') }}
+          restore-keys: ai-model-
+      - name: Prepare AI image description
+        continue-on-error: true
+        run: node scripts/ai-prepare.mjs
       - name: Setup Pages
         uses: actions/configure-pages@v5
       # One artifact per attempt, so a re-run never finds two artifacts with the same name.
