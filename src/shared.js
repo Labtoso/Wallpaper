@@ -264,3 +264,26 @@ export function summarize(changes) {
     : `${parts[0].replace(/\s*\(.*\)$/, '')} und ${parts.length - 1} weitere Änderung${parts.length > 2 ? 'en' : ''}`;
   return parts.length > 1 || head !== parts[0] ? `${head}\n\n${parts.map(p => `- ${p}`).join('\n')}` : head;
 }
+
+// Numbers duplicate titles with the number in front: an existing "Cherry Grove"
+// becomes "01 Cherry Grove", the new one "02 Cherry Grove", later ones 03 …
+// existing: titles already in the pack; incoming: titles of new images ('' = none).
+// Returns the final incoming titles and renames as [index in existing, new title].
+export function numberDuplicates(existing, incoming) {
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const titles = [...incoming];
+  const renames = [];
+  const bases = [...new Set(incoming.filter(Boolean).map(t => t.toLowerCase()))];
+  for (const key of bases) {
+    const numbered = new RegExp(`^(\\d+) ${esc(key)}$`, 'i');
+    const plain = existing.map((t, i) => [t, i]).filter(([t]) => String(t || '').toLowerCase() === key).map(([, i]) => i);
+    const nums = existing.map(t => numbered.exec(String(t || ''))?.[1]).filter(Boolean).map(Number);
+    const mine = titles.map((t, i) => [t, i]).filter(([t]) => t && t.toLowerCase() === key).map(([, i]) => i);
+    if (plain.length + nums.length + mine.length < 2) continue;
+    let n = Math.max(0, ...nums);
+    const label = i => titles[i] || existing[i];
+    for (const i of plain) renames.push([i, `${String(++n).padStart(2, '0')} ${existing[i]}`]);
+    for (const i of mine) titles[i] = `${String(++n).padStart(2, '0')} ${label(i)}`;
+  }
+  return { titles, renames };
+}
