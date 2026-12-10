@@ -263,13 +263,25 @@ function toast(text, kind = '') {
 }
 
 // ---------------------------------------------------------------- shell
-const SHORT = { home: 'Start', upload: 'Upload', design: 'Design', security: 'Schutz' };
+// Phone only: the sections are grouped into four big tabs; a group with
+// several sections shows large sub-tabs above the content.
+const GROUPS = [
+  ['start', 'Start', '◎', ['home', 'history']],
+  ['content', 'Inhalte', '▤', ['upload', 'packs', 'folders']],
+  ['site', 'Seite', '◆', ['design', 'live']],
+  ['account', 'Konto', '⚿', ['security']],
+];
+const phoneMQ = matchMedia('(max-width: 960px)');
+phoneMQ.addEventListener('change', () => render());
+const lastInGroup = {};
+const groupOf = id => GROUPS.find(g => g[3].includes(id));
 const NAV = [
   ['home', 'Übersicht', '◎'],
   ['upload', 'Hochladen', '↑'],
   ['packs', 'Packs', '▤'],
   ['folders', 'Ordner', '▣'],
   ['design', 'Design & Seite', '◆'],
+  ['live', 'Live-Seite', '◉'],
   ['history', 'Verlauf', '↺'],
   ['security', 'Sicherheit', '⚿'],
 ];
@@ -280,19 +292,32 @@ function render() {
   app.replaceChildren(h('div', { class: 'adm-shell' },
     h('aside', { class: 'adm-nav' },
       h('a', { class: 'adm-logo', href: '/', target: '_blank', rel: 'noopener' }, h('b', {}, 'Labtoso'), h('span', {}, 'Verwaltung')),
-      h('nav', {}, NAV.map(([id, label, icon]) => h('button', {
-        type: 'button', class: 'nav-b', 'aria-current': String(view === id), onclick: () => go(id),
-      }, h('span', { class: 'nav-i', 'aria-hidden': 'true' }, icon), h('span', { class: 'nav-l' }, innerWidth <= 960 ? (SHORT[id] || label) : label)))),
+      phoneMQ.matches
+        ? h('nav', { class: 'nav-groups' }, GROUPS.map(([gid, label, icon, ids]) => h('button', {
+          type: 'button', class: 'nav-b', 'aria-current': String(ids.includes(view)), onclick: () => go(ids.includes(lastInGroup[gid]) ? lastInGroup[gid] : ids[0]),
+        }, h('span', { class: 'nav-i', 'aria-hidden': 'true' }, icon), h('span', { class: 'nav-l' }, label))))
+        : h('nav', {}, NAV.map(([id, label, icon]) => h('button', {
+          type: 'button', class: 'nav-b', 'aria-current': String(view === id), onclick: () => go(id),
+        }, h('span', { class: 'nav-i', 'aria-hidden': 'true' }, icon), h('span', { class: 'nav-l' }, label)))),
       h('div', { class: 'me' },
         h('img', { src: me.avatar_url + '&s=64', alt: '', width: 28, height: 28 }),
         h('span', {}, me.login),
         h('button', { type: 'button', class: 'lnk', onclick: () => { if (!dirty() || confirmDiscard()) signOut(); } }, 'Abmelden'))),
     main,
     h('div', { class: 'adm-bar', id: 'bar' })));
-  ({ home: viewHome, upload: viewUpload, packs: viewPacks, folders: viewFolders, design: viewDesign, history: viewHistory, security: viewSecurity })[view](main);
+  const grp = groupOf(view);
+  if (phoneMQ.matches && grp && grp[3].length > 1) {
+    main.append(h('div', { class: 'subtabs', role: 'tablist' }, grp[3].map(id => {
+      const [, full, icon] = NAV.find(n => n[0] === id);
+      const label = { design: 'Design', live: 'Live' }[id] || full;
+      return h('button', { type: 'button', role: 'tab', class: 'subtab', 'aria-selected': String(view === id), onclick: () => go(id) },
+        h('span', { 'aria-hidden': 'true' }, icon), label);
+    })));
+  }
+  ({ home: viewHome, upload: viewUpload, packs: viewPacks, folders: viewFolders, design: viewDesign, live: viewLive, history: viewHistory, security: viewSecurity })[view](main);
   renderBar();
 }
-function go(id) { view = id; render(); scrollTo(0, 0); }
+function go(id) { view = id; const g = groupOf(id); if (g) lastInGroup[g[0]] = id; render(); scrollTo(0, 0); }
 const confirmDiscard = () => window.confirm('Nicht veröffentlichte Änderungen gehen verloren. Trotzdem fortfahren?');
 
 // The publish bar: pending changes, commit message, publish.
@@ -867,6 +892,74 @@ function viewDesign(main) {
         h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => { if (window.confirm('Alle Einstellungen auf Standard zurücksetzen?')) { draft.settings = {}; log.settings.add('alles zurückgesetzt'); render(); } } }, 'Alles auf Standard')),
       h('div', { class: 'design-pv' }, h('div', { class: 'row' }, pageSel, device, h('button', { type: 'button', class: 'btn', onclick: () => refresh(true) }, '↻')), h('div', { class: 'pv-wrap', 'data-device': 'desk' }, frame, lock))));
   refresh(true);
+}
+
+// ---------------------------------------------------------------- views: live site
+// Shows the published site exactly as visitors see it, or (toggle) with the
+// unpublished changes, in desktop / tablet / phone size.
+let livePath = '/';
+let liveMode = 'live';
+function viewLive(main) {
+  const list = packs();
+  const pending = changes().length;
+  const frame = h('iframe', { class: 'pv-frame', title: 'Live-Seite' });
+  const lock = h('button', { type: 'button', class: 'pv-lock', onclick: () => { lock.hidden = true; } }, 'Antippen, um die Seite zu bedienen');
+  const wrap = h('div', { class: 'pv-wrap pv-live', 'data-device': phoneMQ.matches ? 'phone' : 'desk' }, frame, lock);
+  const load = () => {
+    if (liveMode === 'draft') {
+      try { localStorage.setItem('wp-preview', JSON.stringify({ settings: resolveSettings(draft.settings), packs: previewPacks() })); } catch { /* quota */ }
+      frame.src = `${livePath}?vorschau&t=${Date.now()}`;
+    } else frame.src = `${livePath}?t=${Date.now()}`;
+    open.href = livePath;
+    lock.hidden = false;
+  };
+  const pages = [['/', 'Startseite'], ...list.filter(p => !p.meta.hidden).map(p => [`/pack/${p.slug}/`, `Pack: ${p.name}`]), ...[...tree().byId.values()].map(c => [`/kategorie/${c.path}/`, `Ordner: ${c.name}`])];
+  const pageSel = select(pages, livePath, v => { livePath = v; load(); });
+  const seg = (opts, cur, fn) => {
+    const el = h('div', { class: 'seg' }, opts.map(([v, l]) => h('button', {
+      type: 'button', 'aria-pressed': String(v === cur), onclick: e => { el.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); fn(v); },
+    }, l)));
+    return el;
+  };
+  const mode = seg([['live', 'Live'], ['draft', pending ? `Mit Änderungen (${pending})` : 'Mit Änderungen']], liveMode, v => { liveMode = v; load(); });
+  // Desktop/Tablet are rendered at their real width and scaled down to fit, so a phone shows the true layout.
+  const fit = () => {
+    if (!wrap.isConnected) { removeEventListener('resize', fit); return; }
+    const target = { desk: 1280, tab: 820, phone: 390 }[wrap.dataset.device];
+    const avail = wrap.clientWidth;
+    const scale = Math.min(1, avail / target);
+    Object.assign(frame.style, scale < 1
+      ? { width: `${target}px`, height: `${wrap.clientHeight / scale}px`, transform: `scale(${scale})`, transformOrigin: '0 0', flex: 'none' }
+      : { width: '', height: '', transform: '', transformOrigin: '', flex: '' });
+    wrap.style.justifyContent = scale < 1 ? 'flex-start' : '';
+  };
+  addEventListener('resize', fit);
+  const device = seg([['desk', 'Desktop'], ['tab', 'Tablet'], ['phone', 'Handy']], wrap.dataset.device, v => { wrap.dataset.device = v; fit(); });
+  const open = h('a', { class: 'btn', href: livePath, target: '_blank', rel: 'noopener' }, 'In neuem Tab ↗');
+  const status = h('p', { class: 'live-status muted', role: 'status' }, 'Prüfe letzten Build …');
+  main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Live-Seite'),
+    h('p', { class: 'muted' }, 'So sieht die Seite gerade für Besucher aus. „Mit Änderungen“ zeigt zusätzlich, was du noch nicht veröffentlicht hast.')),
+    h('div', { class: 'live-tools' }, pageSel, mode, device, h('button', { type: 'button', class: 'btn', title: 'Neu laden', onclick: load }, '↻ Neu laden'), open),
+    status, wrap);
+  load();
+  requestAnimationFrame(fit);
+  watchDeploy(status, frame, load);
+}
+
+// Shows the state of the newest build; when a running build finishes, the live frame reloads itself.
+async function watchDeploy(status, frame, reload, wasRunning = false) {
+  if (!status.isConnected) return;
+  const runs = await gh.runs(1).catch(() => null);
+  if (!status.isConnected) return;
+  const r = runs?.[0];
+  if (!r) { status.textContent = runs === null ? 'Build-Status braucht „Actions: Read“ im Token.' : ''; return; }
+  const when = new Date(r.updated_at || r.created_at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+  const running = r.status !== 'completed';
+  const [cls, label] = RUN[r.conclusion || r.status] || ['', r.conclusion || r.status];
+  status.replaceChildren(h('span', { class: `pill ${cls}` }, label), ' ',
+    running ? 'Build läuft gerade. Die Live-Seite lädt automatisch neu, sobald er fertig ist.' : `Letzter Build: ${r.display_title} · ${when}. Neue Inhalte brauchen danach bis zu 10 Minuten, bis GitHub sie überall ausliefert.`);
+  if (wasRunning && !running) { toast('Build fertig, Live-Seite neu geladen.'); reload(); }
+  if (running) setTimeout(() => watchDeploy(status, frame, reload, true), 8000);
 }
 
 function previewPacks() {
