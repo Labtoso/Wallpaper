@@ -145,7 +145,9 @@ function filtered() {
     new: (a, b) => (b.packInfo?.addedTime || 0) - (a.packInfo?.addedTime || 0) || a.no - b.no,
   }[state.sort];
   if (by) out = [...out].sort(by);
-  return out;
+  // Landscape pictures always come first and portrait ones are gathered at the end,
+  // in every view and for every sort (the sort order is kept within each group).
+  return [...out.filter(m => landscape(shown(m))), ...out.filter(m => !landscape(shown(m)))];
 }
 const shown = m => (state.format === 'mobile' ? m.tall : state.format === 'desktop' ? m.wide : null) || m.primary;
 
