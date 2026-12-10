@@ -145,7 +145,9 @@ function filtered() {
     new: (a, b) => (b.packInfo?.addedTime || 0) - (a.packInfo?.addedTime || 0) || a.no - b.no,
   }[state.sort];
   if (by) out = [...out].sort(by);
-  return out;
+  // Landscape pictures always come first and portrait ones are gathered at the end,
+  // in every view and for every sort (the sort order is kept within each group).
+  return [...out.filter(m => landscape(shown(m))), ...out.filter(m => !landscape(shown(m)))];
 }
 const shown = m => (state.format === 'mobile' ? m.tall : state.format === 'desktop' ? m.wide : null) || m.primary;
 
@@ -324,7 +326,7 @@ function develop(el, delay = 0) {
 function frameFor(m) {
   let el = els.get(m.slug);
   if (!el) {
-    const img = h('img', { alt: m.alt, loading: 'lazy', decoding: 'async', draggable: 'false' });
+    const img = h('img', { alt: m.alt, loading: 'lazy', decoding: 'sync', draggable: 'false' });
     const loaded = () => { img._loaded = true; develop(el); };
     img.addEventListener('load', loaded);
     img.addEventListener('error', loaded);
@@ -470,7 +472,7 @@ function optionsPanel({ motif, variant, pack, onChange, onGo, onPack }) {
       ? [out ? dims(out.w, out.h) : '', fmt.label, passthrough ? bytes(v.bytes) : ''].filter(Boolean).join(' · ')
       : passthrough ? `ZIP · ${bytes(pack.zipBytes)}` : [out ? dims(out.w, out.h) : 'Originalgröße', fmt.label, 'ZIP'].join(' · ');
     const go = h('button', { type: 'button', class: 'go', onclick: () => onGo(go, hint) },
-      h('span', {}, v ? 'Herunterladen' : 'Pack laden'), h('small', {}, info), h('span', { class: 'bar-fill' }));
+      h('span', {}, v ? 'Herunterladen' : 'Pack laden'), h('small', {}, info.split(' · ').map(x => x.replace(/ /g, '\u00a0')).join(' · ')), h('span', { class: 'bar-fill' }));
     const hint = h('p', { class: 'hint' },
       v && t && opts.mode === 'fill' ? 'Ausschnitt im Bild ziehen oder antippen, mit Regler, Mausrad oder zwei Fingern vergrößern.' :
       v && t && opts.mode === 'fit' ? 'Ränder werden in der Bildfarbe gefüllt.' :
@@ -1053,7 +1055,7 @@ function folderCard({ href, title, sub, thumbs, badge, kind, accent }) {
   const style = S.folders.style;
   const pics = thumbs.filter(Boolean).slice(0, style === 'stack' ? 3 : style === 'folder' ? 3 : 1);
   const art = h('span', { class: 'fc-art' }, pics.length
-    ? pics.map((v, i) => h('span', { class: `fc-pic fc-pic-${i}`, '--c': v.average }, h('img', { src: v.thumb, alt: '', loading: 'lazy', decoding: 'async' })))
+    ? pics.map((v, i) => h('span', { class: `fc-pic fc-pic-${i}`, '--c': v.average }, h('img', { src: v.thumb, alt: '', loading: 'lazy', decoding: 'sync' })))
     : h('span', { class: 'fc-pic fc-empty' }));
   return h('a', { class: `fc fc-${kind}`, href, '--fc-accent': accent || null },
     style === 'folder' ? h('span', { class: 'fc-tab', 'aria-hidden': 'true' }) : null,

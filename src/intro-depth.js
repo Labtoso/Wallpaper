@@ -47,7 +47,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       el.type = 'button';
       el.className = 'dp-card';
       const img = document.createElement('img');
-      img.alt = ''; img.draggable = false; img.decoding = 'async';
+      img.alt = ''; img.draggable = false; img.decoding = 'sync';
       el.append(img);
       room.append(el);
       const c = { el, img, z: FAR + (k / n) * (NEAR - FAR - 300), m: null };

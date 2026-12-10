@@ -29,7 +29,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     deck.replaceChildren();
     cards = items.map(({ m, v, ar }) => {
       const img = document.createElement('img');
-      img.src = v.thumb; img.alt = ''; img.decoding = 'async'; img.draggable = false;
+      img.src = v.thumb; img.alt = ''; img.decoding = 'sync'; img.draggable = false;
       const a = document.createElement('span'); a.className = 'card-a'; a.append(img);
       const p = document.createElement('span'); p.className = 'card-p'; p.append(a);
       const el = document.createElement('button');
@@ -283,6 +283,13 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     }, 180);
   }).observe(deck);
 
+  // Decode every picture before the deal, so no card is ever painted without its image
+  // (on phones that shows up as a dark flash once the cards settle). Capped, never blocks long.
+  function decoded() {
+    const all = Promise.all(cards.map(c => c.img.decode().catch(() => {})));
+    return Promise.race([all, new Promise(r => setTimeout(r, 1500))]);
+  }
+
   // ---------------------------------------------------------------- queued re-deals
   let pending = null, running = false;
   async function run() {
@@ -295,6 +302,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       if (cards.length) await (next.mode === 'scatter' ? scatter() : gatherToStack());
       build(pick());
       layout();
+      await decoded();
       await deal({ quick: !first });
       first = false;
     }

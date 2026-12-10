@@ -23,7 +23,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     b.style.setProperty('--ar', Math.min(2.2, Math.max(0.5, v.width / v.height)).toFixed(3));
     b.setAttribute('aria-label', `${m.title} öffnen`);
     const img = document.createElement('img');
-    img.src = v.thumb; img.alt = ''; img.draggable = false; img.decoding = 'async';
+    img.src = v.thumb; img.alt = ''; img.draggable = false; img.decoding = 'sync';
     const cap = document.createElement('span');
     cap.className = 'mq-cap';
     cap.textContent = m.title;
