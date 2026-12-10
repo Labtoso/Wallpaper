@@ -373,6 +373,9 @@ function frameFor(m) {
 function renderSheet() {
   const sheet = $('#sheet');
   const nodes = list.map(frameFor);
+  // Portrait pictures start on a fresh row, so none of them shares a row with a landscape one.
+  const cut = list.findIndex(m => !landscape(shown(m)));
+  if (cut > 0) nodes.splice(cut, 0, h('i', { class: 'sheet-fill', 'aria-hidden': 'true' }), h('i', { class: 'sheet-break', 'aria-hidden': 'true' }));
   sheet.replaceChildren(...nodes);
   $('#empty').hidden = list.length > 0;
 }
@@ -388,7 +391,7 @@ function update({ animate = true } = {}) {
   renderSheet(); syncControls();
   if (!state) return;
   Flip.from(state, {
-    targets: [...sheet.children].filter(el => el._shown || isInView(el)),
+    targets: [...sheet.children].filter(el => el.classList.contains('frame') && (el._shown || isInView(el))),
     duration: 0.8, ease: 'power3.inOut', absolute: true, scale: false, stagger: 0.012, nested: true,
     onComplete: () => { sheet.style.minHeight = ''; ScrollTrigger.refresh(); },
     onEnter: els => {
