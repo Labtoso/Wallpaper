@@ -324,7 +324,7 @@ function develop(el, delay = 0) {
 function frameFor(m) {
   let el = els.get(m.slug);
   if (!el) {
-    const img = h('img', { alt: m.alt, loading: 'lazy', decoding: 'async', draggable: 'false' });
+    const img = h('img', { alt: m.alt, loading: 'lazy', decoding: 'sync', draggable: 'false' });
     const loaded = () => { img._loaded = true; develop(el); };
     img.addEventListener('load', loaded);
     img.addEventListener('error', loaded);
@@ -1053,7 +1053,7 @@ function folderCard({ href, title, sub, thumbs, badge, kind, accent }) {
   const style = S.folders.style;
   const pics = thumbs.filter(Boolean).slice(0, style === 'stack' ? 3 : style === 'folder' ? 3 : 1);
   const art = h('span', { class: 'fc-art' }, pics.length
-    ? pics.map((v, i) => h('span', { class: `fc-pic fc-pic-${i}`, '--c': v.average }, h('img', { src: v.thumb, alt: '', loading: 'lazy', decoding: 'async' })))
+    ? pics.map((v, i) => h('span', { class: `fc-pic fc-pic-${i}`, '--c': v.average }, h('img', { src: v.thumb, alt: '', loading: 'lazy', decoding: 'sync' })))
     : h('span', { class: 'fc-pic fc-empty' }));
   return h('a', { class: `fc fc-${kind}`, href, '--fc-accent': accent || null },
     style === 'folder' ? h('span', { class: 'fc-tab', 'aria-hidden': 'true' }) : null,
