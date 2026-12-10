@@ -399,3 +399,25 @@ select.in { cursor: pointer; }
 .ov-card.ask p { margin: 0; font-size: 16px; line-height: 1.45; }
 .ov-card.ask .btn { min-height: 44px; }
 @media (max-width: 960px) { .ov-card.ask .actions .btn { flex: 1; } }
+
+/* KI titles for an existing pack */
+.pack-ai { border-color: var(--accent); }
+.ai-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ai-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.ai-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 10px; border: 2px solid var(--line); background: var(--bg-2); cursor: pointer; font-size: 13px; touch-action: manipulation; }
+.ai-card img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 6px; }
+.ai-card input { position: absolute; top: 12px; left: 12px; width: 24px; height: 24px; accent-color: var(--accent); }
+.ai-card.on { border-color: var(--accent); background: var(--bg-3); }
+.ai-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-rows { display: flex; flex-direction: column; gap: 10px; }
+.ai-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: center; padding: 6px; border-radius: 10px; background: var(--bg-2); }
+.ai-row img { width: 96px; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 6px; }
+.ai-row > div { display: flex; flex-direction: column; gap: 4px; }
+.ai-row.is-rename { opacity: .85; border: 1px dashed var(--line); }
+@media (max-width: 960px) {
+  .ai-pick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ai-quick .btn { flex: 1; min-height: 46px; }
+  .pack-ai .actions .btn { flex: 1; min-height: 48px; }
+  .pack-ai .actions { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 5; padding: 10px 0; background: var(--bg-2); }
+  .ai-card input { width: 28px; height: 28px; }
+}

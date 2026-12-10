@@ -201,12 +201,16 @@ function packs() {
       if (!groups.has(key)) groups.set(key, { key, files: [] });
       groups.get(key).files.push(f);
     }
+    let pending = {};
+    const srcPath = p.folder ? `assets/${p.folder}/sources.json` : 'assets/sources.json';
+    if (texts?.has(srcPath)) { try { pending = JSON.parse(texts.get(srcPath)); } catch { pending = {}; } }
     p.motifs = [...groups.values()].map(g => {
       const known = g.files.map(f => thumbs.get(f.path)).find(Boolean);
       const fresh = g.files.find(f => f.url);
       const inPack = g.files.map(f => (p.folder ? f.rel.slice(p.folder.length + 1) : f.rel));
       const hidden = Boolean(p.meta.hiddenFiles?.length) && inPack.every(k => p.meta.hiddenFiles.includes(k));
-      return { ...g, hidden, title: g.title || known?.title || humanTitle(baseName(g.files[0].name), p.name), thumb: fresh?.url || known?.thumb || '', staged: Boolean(fresh) };
+      const own = pending[inPack[0]]?.title;
+      return { ...g, hidden, own: Boolean(own), title: own || g.title || known?.title || humanTitle(baseName(g.files[0].name), p.name), thumb: fresh?.url || known?.thumb || '', staged: Boolean(fresh) };
     });
     p.bytes = p.files.reduce((n, f) => n + (f.size || 0), 0);
   }
@@ -941,11 +945,102 @@ function viewPacks(main) {
       h('div', { class: 'row' },
         h('a', { class: 'btn', href: `/pack/${p.slug}/`, target: '_blank', rel: 'noopener' }, 'Seite ansehen'),
         h('button', { type: 'button', class: 'btn', onclick: () => { startUpload('add', p.folder); } }, '+ Bilder'),
+        h('button', { type: 'button', class: 'btn', 'aria-pressed': String(packAi?.folder === p.folder), onclick: () => { packAi = packAi?.folder === p.folder ? null : { folder: p.folder, sel: new Set(), results: null, busy: false }; render(); if (packAi) $('#pack-ai')?.scrollIntoView({ behavior: 'smooth' }); } }, '✦ KI-Titel'),
         h('button', { type: 'button', class: 'btn', onclick: () => { meta.hidden = !meta.hidden; if (!meta.hidden) delete meta.hidden; note({ type: meta.hidden ? 'pack-hide' : 'pack-show', pack: p.name }); render(); } }, meta.hidden ? '◉ Einblenden' : '◌ Ausblenden'),
         p.folder ? h('button', { type: 'button', class: 'btn', onclick: () => renamePack(p) }, 'Ordner umbenennen') : null,
         h('button', { type: 'button', class: 'btn btn-danger', onclick: () => deletePack(p) }, 'Pack löschen'))));
+  if (packAi?.folder === p.folder) main.append(packAiPanel(p));
   main.append(section('A', 'Angaben', packFields(meta, (key, label) => { notePack(p.folder, label); }, { slug: p.slug })));
   main.append(section('B', `Bilder · ${p.motifs.length}`, h('div', { class: 'motifs' }, p.motifs.map(m => motifCard(p, m)))));
+}
+
+// ---------------------------------------------------------------- KI titles for an existing pack
+// Pick images, let the free in-browser AI name them, check/edit, then apply.
+let packAi = null;
+const motifKey = (p, m) => (p.folder ? m.files[0].rel.slice(p.folder.length + 1) : m.files[0].rel);
+
+async function motifBlob(m) {
+  const fresh = m.files.find(f => f.file);
+  if (fresh) return fresh.file;
+  // the small preview is enough for the AI; the original is the fallback
+  const url = m.thumb || '/' + m.files[0].path.split('/').map(encodeURIComponent).join('/');
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Vorschau nicht ladbar (${res.status})`);
+  return res.blob();
+}
+
+function packAiPanel(p) {
+  const st = packAi;
+  const box = h('section', { class: 'sec pack-ai', id: 'pack-ai' });
+  const head = h('h2', {}, h('span', { class: 'sec-n' }, '✦'), 'KI-Titel');
+  if (st.results) {
+    // preview: old → new, editable, then apply
+    const rows = st.results;
+    box.append(head, h('p', { class: 'muted' }, 'Prüfe die Vorschläge, ändere sie bei Bedarf und übernimm sie. Gleiche Titel sind vorne nummeriert.'),
+      h('div', { class: 'ai-rows' }, rows.map(r => h('div', { class: 'ai-row' + (r.rename ? ' is-rename' : '') },
+        h('img', { src: r.thumb || '', alt: '' }),
+        h('div', {}, h('small', { class: 'muted' }, r.rename ? `Nummerierung · vorher „${r.old}“` : `vorher „${r.old}“`),
+          h('input', { class: 'in', value: r.title, oninput: e => { r.title = e.target.value; } }))))),
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'btn', onclick: () => { st.results = null; render(); } }, 'Zurück'),
+        h('button', { type: 'button', class: 'btn btn-main', onclick: async () => {
+          await editSources(p.folder, s => { for (const r of rows) { const t = r.title.trim(); s[r.key] = { ...(s[r.key] || {}), title: t }; if (!t) delete s[r.key].title; } });
+          notePack(p.folder, 'KI-Titel');
+          toast(`${rows.length} ${rows.length === 1 ? 'Titel' : 'Titel'} übernommen. Unten veröffentlichen, wenn alles passt.`);
+          packAi = null; render();
+        } }, `${rows.length} Titel übernehmen`)));
+    return box;
+  }
+  const isDefault = m => !m.own && m.title === humanTitle(baseName(m.files[0].name), p.name);
+  const pick = list => { st.sel = new Set(list.map(m => motifKey(p, m))); render(); };
+  const status = h('p', { class: 'muted ai-status', role: 'status' }, st.busy ? st.busy : `${st.sel.size} von ${p.motifs.length} ausgewählt`);
+  box.append(head,
+    h('p', { class: 'muted' }, 'Wähle die Bilder, die einen neuen Titel bekommen sollen. Die KI läuft kostenlos in deinem Browser.'),
+    h('div', { class: 'ai-quick' },
+      h('button', { type: 'button', class: 'btn', onclick: () => pick(p.motifs) }, 'Alle'),
+      h('button', { type: 'button', class: 'btn', onclick: () => pick(p.motifs.filter(isDefault)) }, 'Nur ohne Titel'),
+      h('button', { type: 'button', class: 'btn', onclick: () => pick([]) }, 'Keine')),
+    h('div', { class: 'ai-pick' }, p.motifs.map(m => {
+      const key = motifKey(p, m);
+      return h('label', { class: 'ai-card' + (st.sel.has(key) ? ' on' : '') },
+        h('input', { type: 'checkbox', checked: st.sel.has(key), onchange: e => { e.target.checked ? st.sel.add(key) : st.sel.delete(key); e.target.closest('.ai-card').classList.toggle('on', e.target.checked); status.textContent = `${st.sel.size} von ${p.motifs.length} ausgewählt`; go.disabled = !st.sel.size; } }),
+        m.thumb ? h('img', { src: m.thumb, alt: '', loading: 'lazy' }) : h('span', { class: 'muted' }, 'keine Vorschau'),
+        h('span', {}, m.title));
+    })),
+    status);
+  const go = h('button', { type: 'button', class: 'btn btn-main', disabled: !st.sel.size || Boolean(st.busy), onclick: () => runPackAi(p) }, 'Titel erzeugen');
+  box.append(h('div', { class: 'actions' }, go));
+  return box;
+}
+
+async function runPackAi(p) {
+  const st = packAi;
+  const chosen = p.motifs.filter(m => st.sel.has(motifKey(p, m)));
+  const titles = [];
+  try {
+    for (const [i, m] of chosen.entries()) {
+      st.busy = ai.progress && ai.progress < 100 && !i ? `KI wird geladen … ${ai.progress} %` : `KI beschreibt ${i + 1} von ${chosen.length} …`;
+      if (packAi === st) render();
+      const r = await aiDescribe(await motifBlob(m));
+      if (r.error) throw new Error(r.error);
+      titles.push(r.title);
+    }
+  } catch (e) {
+    st.busy = false; if (packAi === st) render();
+    toast(`KI-Titel fehlgeschlagen: ${e.message}`, 'err');
+    return;
+  }
+  if (packAi !== st) return;
+  // keep numbering rule: duplicates (also with the other images of the pack) get 01, 02 … in front
+  const others = p.motifs.filter(m => !st.sel.has(motifKey(p, m)));
+  const { titles: final, renames } = numberDuplicates(others.map(m => m.title), titles);
+  st.results = [
+    ...chosen.map((m, i) => ({ key: motifKey(p, m), thumb: m.thumb, old: m.title, title: final[i] })),
+    ...renames.map(([i, title]) => ({ key: motifKey(p, others[i]), thumb: others[i].thumb, old: others[i].title, title, rename: true })),
+  ];
+  st.busy = false;
+  render();
+  $('#pack-ai')?.scrollIntoView({ block: 'start' });
 }
 
 function motifCard(p, m) {
