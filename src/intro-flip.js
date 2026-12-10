@@ -54,7 +54,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       const inner = document.createElement('span');
       inner.className = 'fl-in';
       const img = document.createElement('img');
-      img.alt = ''; img.draggable = false; img.decoding = 'async';
+      img.alt = ''; img.draggable = false; img.decoding = 'sync';
       inner.append(img);
       el.append(inner);
       grid.append(el);

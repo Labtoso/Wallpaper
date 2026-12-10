@@ -55,7 +55,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
         const inner = document.createElement('span');
         inner.className = 'tile-in';
         const img = document.createElement('img');
-        img.alt = ''; img.draggable = false; img.decoding = 'async';
+        img.alt = ''; img.draggable = false; img.decoding = 'sync';
         const label = document.createElement('span');
         label.className = 'tile-label';
         inner.append(img, label);
