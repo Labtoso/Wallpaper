@@ -362,3 +362,9 @@ select.in { cursor: pointer; }
   .design-form[data-cat='folders'] .sec-set:not([data-cat='folders']),
   .design-form[data-cat='extra'] .sec-set:not([data-cat='extra']) { display: none; }
 }
+
+/* own confirm dialog */
+.ov-card.ask { max-width: 420px; display: flex; flex-direction: column; gap: 18px; }
+.ov-card.ask p { margin: 0; font-size: 16px; line-height: 1.45; }
+.ov-card.ask .btn { min-height: 44px; }
+@media (max-width: 960px) { .ov-card.ask .actions .btn { flex: 1; } }

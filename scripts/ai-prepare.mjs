@@ -12,7 +12,7 @@ import { describe, unit } from '../src/admin/ai-describe.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'dist', 'ai');
 const cacheDir = path.join(root, '.cache', 'ai');
-const MODELS = (process.env.AI_MODELS || 'Xenova/clip-vit-base-patch32,Xenova/mobileclip_s0').split(',');
+const MODELS = (process.env.AI_MODELS || 'Xenova/clip-vit-base-patch16,Xenova/clip-vit-base-patch32').split(',');
 const FILES = ['config.json', 'preprocessor_config.json', 'onnx/vision_model_quantized.onnx'];
 
 const tf = await import('@huggingface/transformers');
