@@ -39,6 +39,12 @@
     "Minecraft Original Scenes": {
       "category": "minecraft",
       "credits": []
+    },
+    "Cinematic Minecraft Scenes": {
+      "category": "minecraft",
+      "unlisted": false,
+      "added": "2026-12-10",
+      "cover": "6834.jpg"
     }
   }
 }
