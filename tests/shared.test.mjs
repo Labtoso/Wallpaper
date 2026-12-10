@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveSettings, categoryTree, subtree, applyScheme, applyTitle, summarize, safeName, newId } from '../src/shared.js';
+import { resolveSettings, categoryTree, subtree, applyScheme, applyTitle, summarize, safeName, newId, numberDuplicates } from '../src/shared.js';
 import { pageHtml } from '../scripts/pages.mjs';
 
 test('settings fall back to defaults and reject bad values', () => {
@@ -52,4 +52,10 @@ test('pages get base, canonical and escaped titles', () => {
   assert.match(html, /rel="canonical" href="https:\/\/wallpaper.labtoso.de\/pack\/a\/"/);
   assert.match(html, /name="robots" content="noindex"/);
   assert.match(html, /data-intro="wall"/);
+});
+
+test('duplicate titles get a number in front', () => {
+  assert.deepEqual(numberDuplicates(['Cherry Grove', 'Taiga'], ['Cherry Grove', '', 'Desert']), { titles: ['02 Cherry Grove', '', 'Desert'], renames: [[0, '01 Cherry Grove']] });
+  assert.deepEqual(numberDuplicates(['01 Cherry Grove', '02 Cherry Grove'], ['cherry grove']).titles, ['03 cherry grove']);
+  assert.deepEqual(numberDuplicates([], ['Taiga', 'Taiga', 'Beach']).titles, ['01 Taiga', '02 Taiga', 'Beach']);
 });

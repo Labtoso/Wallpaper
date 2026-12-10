@@ -3,7 +3,7 @@
 // with that token, GitHub itself enforces the permissions.
 import {
   REPO, ADMIN, CONTENT_FILE, IMAGE, SCHEMA, PACK_FIELDS, NAME_SCHEMES,
-  baseName, slugify, humanTitle, safeName, applyScheme, applyTitle, getPath, setPath, resolveSettings,
+  baseName, slugify, humanTitle, safeName, applyScheme, applyTitle, numberDuplicates, getPath, setPath, resolveSettings,
   normalizeContent, categoryTree, newId, summarize,
 } from '../shared.js';
 import { GitHub, GitHubError, vault, TOKEN_URL, fileBase64 } from './github.js';
@@ -635,12 +635,21 @@ function plannedFiles(u) {
   const dir = folder ? `assets/${folder}/` : 'assets/';
   const used = new Set([...vfs.keys()].filter(p => p.startsWith(dir)).map(p => p.slice(dir.length).toLowerCase()));
   const out = [];
-  uploadGroups(u).forEach((g, i) => {
-    const nr = startNr + i;
+  const groups = uploadGroups(u);
+  const cat = catName(u.meta.category).split(' › ').pop() || '';
+  const ctxs = groups.map((g, i) => {
     const ai = u.ai.get(g.key)?.title || '';
-    const ctx = { pack: packName, nr, name: g.base, title: g.items[0].title, ai, date: today(), category: catName(u.meta.category).split(' › ').pop() || '', digits: u.digits };
+    return { pack: packName, nr: startNr + i, name: g.base, title: g.items[0].title, ai, date: today(), category: cat, digits: u.digits };
+  });
+  // automatic titles: duplicates (also against images already in the pack) get 01, 02 … in front
+  const auto = groups.map((g, i) => (g.items[0].title ? '' : ({ ai: ctxs[i].ai, original: g.items[0].file.name.replace(/\.[^.]+$/, ''), custom: applyTitle(u.titleScheme, ctxs[i]) })[u.titleMode] || ''));
+  const old = (existing?.motifs || []).filter(m => !m.staged);
+  const { titles, renames } = numberDuplicates(old.map(m => m.title), auto);
+  groups.forEach((g, i) => {
+    const ctx = ctxs[i];
+    const title = g.items[0].title || titles[i];
+    if (!g.items[0].title) ctx.title = title;
     const stem = u.scheme === '{name}' ? null : applyScheme(u.scheme, ctx);
-    const title = g.items[0].title || ({ ai, original: g.items[0].file.name.replace(/\.[^.]+$/, ''), custom: applyTitle(u.titleScheme, ctx) })[u.titleMode] || '';
     g.items.forEach(it => {
       const ext = it.file.name.split('.').pop().toLowerCase().replace('jpeg', 'jpg');
       let name = stem ? `${stem}${it.w ? `_${it.w}x${it.h}` : ''}.${ext}` : safeName(it.file.name);
@@ -651,17 +660,19 @@ function plannedFiles(u) {
       out.push({ it, path: dir + name, name, title, group: g, first: it === g.items[0] });
     });
   });
-  return { folder, packName, dir, out };
+  const retitle = renames.map(([i, title]) => ({ name: old[i].files[0].name, from: old[i].title, title }));
+  return { folder, packName, dir, out, retitle };
 }
 
 function updateNames() {
   const box = $('#names');
   if (!box || !upload) return;
-  const { out } = plannedFiles(upload);
+  const { out, retitle } = plannedFiles(upload);
   syncReady();
+  const renamed = retitle.length ? h('p', { class: 'muted' }, `Gleiche Titel werden nummeriert: ${retitle.map(r => `„${r.from}“ → „${r.title}“`).join(', ')}`) : null;
   box.replaceChildren(...(out.length ? [h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Original'), h('th', {}, 'Wird zu'), h('th', {}, 'Titel'))),
     h('tbody', {}, out.slice(0, 40).map(o => h('tr', {}, h('td', {}, o.it.file.name), h('td', { class: 'mono' }, o.path.replace(/^assets\//, '')), h('td', {}, o.first ? (o.title || h('span', { class: 'muted' }, 'automatisch')) : '↳ gleiche Motiv-Gruppe'))))),
-  out.length > 40 ? h('p', { class: 'muted' }, `… und ${out.length - 40} weitere`) : null].filter(Boolean) : [h('p', { class: 'muted' }, 'Noch keine Bilder gewählt.')]));
+  out.length > 40 ? h('p', { class: 'muted' }, `… und ${out.length - 40} weitere`) : null, renamed].filter(Boolean) : [h('p', { class: 'muted' }, 'Noch keine Bilder gewählt.')]));
 }
 
 function previewGrid(u) {
@@ -678,14 +689,17 @@ function previewGrid(u) {
 
 async function stage(now) {
   const u = upload;
-  const { folder, packName, out } = plannedFiles(u);
+  const { folder, packName, out, retitle } = plannedFiles(u);
   if (u.mode === 'new') {
     if (!folder) { toast('Bitte einen Namen für das Pack eingeben.', 'err'); return; }
     if (packs().some(p => p.folder.toLowerCase() === folder.toLowerCase())) { toast(`Ein Pack „${folder}“ gibt es schon. Wähle „Zu Pack hinzufügen“.`, 'err'); return; }
   }
   for (const o of out) vfs.set(o.path, { file: o.it.file, size: o.it.file.size, url: o.it.url, sha: null });
   const titled = out.filter(o => o.first && o.title);
-  if (titled.length) await editSources(folder, s => { for (const o of titled) s[o.path.slice(o.path.lastIndexOf('/') + 1)] = { ...(s[o.name] || {}), title: o.title }; });
+  if (titled.length || retitle.length) await editSources(folder, s => {
+    for (const r of retitle) s[r.name] = { ...(s[r.name] || {}), title: r.title };
+    for (const o of titled) s[o.path.slice(o.path.lastIndexOf('/') + 1)] = { ...(s[o.name] || {}), title: o.title };
+  });
   const motifCount = uploadGroups(u).length;
   if (u.mode === 'new') {
     const meta = { ...clone(u.meta), added: today() };

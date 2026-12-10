@@ -6,7 +6,7 @@
 import { cp, mkdir, readdir, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SUBJECTS, CONDITIONS, TEMPLATES } from './ai-labels.mjs';
+import { SOURCES, MINECRAFT, GENERIC, CONDITIONS, TEMPLATES } from './ai-labels.mjs';
 import { describe, unit } from '../src/admin/ai-describe.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,30 +20,40 @@ const { env, AutoTokenizer, CLIPTextModelWithProjection, AutoProcessor, CLIPVisi
 env.cacheDir = cacheDir;
 env.allowLocalModels = false;
 
-const round = v => v.map(x => Math.round(x * 1e4) / 1e4);
+const round = v => v.map(x => Math.round(x * 1e3) / 1e3);
 
+const textModels = new Map();
 async function embedTexts(model, texts) {
-  const tokenizer = await AutoTokenizer.from_pretrained(model);
-  const textModel = await CLIPTextModelWithProjection.from_pretrained(model, { dtype: 'q8' });
-  const inputs = tokenizer(texts, { padding: 'max_length', truncation: true });
-  const { text_embeds } = await textModel(inputs);
-  return text_embeds.tolist().map(unit);
+  if (!textModels.has(model)) textModels.set(model, Promise.all([AutoTokenizer.from_pretrained(model), CLIPTextModelWithProjection.from_pretrained(model, { dtype: 'q8' })]));
+  const [tokenizer, textModel] = await textModels.get(model);
+  const out = [];
+  for (let i = 0; i < texts.length; i += 64) {
+    const { text_embeds } = await textModel(tokenizer(texts.slice(i, i + 64), { padding: 'max_length', truncation: true }));
+    out.push(...text_embeds.tolist().map(unit));
+  }
+  return out;
 }
-// Averages the embeddings of all templates per phrase.
-async function embedEnsemble(model, phrases) {
-  const all = await embedTexts(model, phrases.flatMap(p => TEMPLATES.map(t => t.replace('{}', p))));
-  return phrases.map((_, i) => unit(all.slice(i * TEMPLATES.length, (i + 1) * TEMPLATES.length).reduce((acc, v) => acc.map((x, j) => x + v[j]))));
+// Averages the embeddings of several phrasings per entry.
+async function embedGroups(model, groups) {
+  const flat = groups.flat();
+  const all = await embedTexts(model, flat);
+  let k = 0;
+  return groups.map(g => unit(g.map(() => all[k++]).reduce((acc, v) => acc.map((x, j) => x + v[j]))));
 }
+const ensemble = (list, templates) => list.map(([en]) => templates.map(t => t.replace('{}', en)));
 
 async function prepare(model) {
-  const subjects = await embedEnsemble(model, SUBJECTS.map(([en]) => en));
-  const conditions = await embedTexts(model, CONDITIONS.map(([en]) => en));
+  const sources = await embedGroups(model, SOURCES.map(([, , prompts]) => prompts));
+  const minecraft = await embedGroups(model, ensemble(MINECRAFT, TEMPLATES.minecraft));
+  const generic = await embedGroups(model, ensemble(GENERIC, TEMPLATES.generic));
+  const conditions = await embedGroups(model, CONDITIONS.map(([en]) => [en]));
   const processor = await AutoProcessor.from_pretrained(model);
   const vision = await CLIPVisionModelWithProjection.from_pretrained(model, { dtype: 'q8' });
   const labels = {
     model, scale: 100,
-    subjects: SUBJECTS.map(([, de], i) => [de, round(subjects[i])]),
-    conditions: CONDITIONS.map(([, de], i) => [de, round(conditions[i])]),
+    sources: SOURCES.map(([key, prefix], i) => [key, prefix, round(sources[i])]),
+    sets: { minecraft: MINECRAFT.map(([, t], i) => [t, round(minecraft[i])]), generic: GENERIC.map(([, t], i) => [t, round(generic[i])]) },
+    conditions: CONDITIONS.map(([, t], i) => [t, round(conditions[i])]),
   };
   // self-test on gallery images with known content, so CI shows what the model says
   const results = [];
