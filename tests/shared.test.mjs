@@ -2,12 +2,30 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveSettings, categoryTree, subtree, applyScheme, applyTitle, summarize, safeName, newId } from '../src/shared.js';
 import { pageHtml } from '../scripts/pages.mjs';
+import { THEMES, palette, paletteCss, contrast } from '../src/palette.js';
+
+test('every colour theme keeps text readable in both looks', () => {
+  for (const design of [...THEMES.map(t => ({ palette: t[0] })), ...['#4f8a8b', '#ffff00', '#000000', '#ffffff', '#0000ff', '#808080'].map(c => ({ palette: 'custom', custom: c }))]) {
+    const p = palette(design);
+    for (const mode of ['dark', 'light']) {
+      const q = p[mode];
+      const at = `${design.palette} ${design.custom || ''} ${mode}`;
+      assert.ok(contrast(q.ink, q.bg) >= 12, `ink ${at}`);
+      assert.ok(contrast(q.mute, q.bg) >= 4.5, `mute ${at}`);
+      assert.ok(contrast(q.accent, q.bg) >= 4.5, `accent ${at}`);
+      assert.ok(contrast(q['accent-ink'], q.accent) >= 4.5, `accent-ink ${at}`);
+    }
+  }
+  assert.match(paletteCss({ palette: 'fjord' }), /^\[data-theme='dark'\]\{--bg:#[0-9a-f]{6};.*--accent:var\(--accent-custom,#[0-9a-f]{6}\)/);
+  assert.deepEqual(palette({ palette: 'custom', custom: 'kaputt' }), palette({}));
+});
 
 test('settings fall back to defaults and reject bad values', () => {
-  const s = resolveSettings({ intro: { style: 'ring', speed: 9 }, design: { accent: 'red' }, banner: { link: 'javascript:alert(1)' }, extra: 1 });
+  const s = resolveSettings({ intro: { style: 'ring', speed: 9 }, design: { palette: 'neon', custom: 'red' }, banner: { link: 'javascript:alert(1)' }, extra: 1 });
   assert.equal(s.intro.style, 'ring');
   assert.equal(s.intro.speed, 2);
-  assert.equal(s.design.accent, '#ff5b1f');
+  assert.equal(s.design.palette, 'canyon');
+  assert.equal(s.design.custom, '#4f8a8b');
   assert.equal(s.banner.link, '');
   assert.equal(s.gallery.layout, 'sheet');
   assert.equal(s.extra, undefined);

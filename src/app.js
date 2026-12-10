@@ -1,4 +1,5 @@
 import { resolveSettings, categoryTree, subtree } from './shared.js';
+import { palette, paletteCss } from './palette.js';
 import { ASPECTS, FORMATS, targetSize, bestVariant, layout, outputFormat, isPassthrough, render, save, saveUrl, zip } from './export.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -33,7 +34,8 @@ const { gsap, Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger } = windo
 gsap.registerPlugin(Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger);
 gsap.defaults({ ease: 'expo.out', duration: 0.8 });
 if (reduced.matches) gsap.globalTimeline.timeScale(30);
-const THEME_BG = { dark: '#0f0f0d', light: '#f1eee7' };
+// background of each look, from the chosen colour theme (set in applySettings)
+let THEME_BG = (p => ({ dark: p.dark.bg, light: p.light.bg }))(palette({}));
 const themeBg = () => THEME_BG[document.documentElement.dataset.theme] || THEME_BG.dark;
 const transparent = hex => hex + '00';
 const norm = s => String(s).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFKD').replace(/[̀-ͯ]/g, '');
@@ -893,7 +895,7 @@ function openPackDialog(pack) {
     label.textContent = dark ? 'Hell' : 'Dunkel';
     btn.setAttribute('aria-pressed', String(!dark));
     btn.title = dark ? 'Helle Darstellung' : 'Dunkle Darstellung';
-    meta.content = dark ? '#0f0f0d' : '#f1eee7';
+    meta.content = themeBg();
   };
   sync();
   btn.addEventListener('click', () => {
@@ -919,9 +921,13 @@ function applySettings(st) {
     hover: st.gallery.hover, size: st.gallery.size, filters: String(st.gallery.filters),
   });
   if (st.design.grain) root.grain = ''; else delete root.grain;
-  const accent = st.design.accent !== '#ff5b1f' ? st.design.accent : '';
-  if (accent) document.documentElement.style.setProperty('--accent-custom', accent);
-  else document.documentElement.style.removeProperty('--accent-custom');
+  const pal = palette(st.design);
+  THEME_BG = { dark: pal.dark.bg, light: pal.light.bg };
+  let style = document.getElementById('palette');
+  if (!style) document.head.append(style = h('style', { id: 'palette' }));
+  style.textContent = paletteCss(st.design);
+  document.querySelector('meta[name="theme-color"]').content = themeBg();
+  document.documentElement.style.removeProperty('--accent-custom');
   if (PREVIEW) {
     let saved = null;
     try { saved = localStorage.getItem('theme'); } catch { /* private */ }
