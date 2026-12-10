@@ -862,6 +862,26 @@ function removeCat(raw, node) {
 }
 
 // ---------------------------------------------------------------- views: design
+// Phone only: the setting groups are shown in four big categories (CSS hides the others).
+const DESIGN_CATS = [
+  ['look', 'Start & Look', '◆', ['Startseite', 'Design']],
+  ['gallery', 'Galerie & Packs', '▦', ['Galerie', 'Pack-Seite', 'Downloads']],
+  ['folders', 'Ordner', '▣', ['Ordner']],
+  ['extra', 'Extras', '✦', ['Hinweis & Badges', 'Suchmaschinen']],
+];
+let designCat = 'look';
+function designCats() {
+  const el = h('div', { class: 'dcats', role: 'tablist' }, DESIGN_CATS.map(([id, label, icon, groups]) => h('button', {
+    type: 'button', role: 'tab', class: 'dcat', 'aria-selected': String(id === designCat),
+    onclick: e => {
+      designCat = id;
+      el.closest('.design-form').dataset.cat = id;
+      el.querySelectorAll('.dcat').forEach(b => b.setAttribute('aria-selected', String(b === e.currentTarget)));
+    },
+  }, h('span', { class: 'dcat-i', 'aria-hidden': 'true' }, icon), h('b', {}, label), h('small', {}, groups.join(' · ')))));
+  return el;
+}
+
 function viewDesign(main) {
   const settings = resolveSettings(draft.settings);
   const list = packs();
@@ -881,14 +901,14 @@ function viewDesign(main) {
     log.settings.add(f.label);
     renderBar(); refresh();
   };
-  const groups = SCHEMA.map(g => h('section', { class: 'sec sec-set' }, h('h2', {}, h('span', { class: 'sec-n' }, g.icon), g.group),
+  const groups = SCHEMA.map(g => h('section', { class: 'sec sec-set', 'data-cat': DESIGN_CATS.find(c => c[3].includes(g.group))?.[0] || 'extra' }, h('h2', {}, h('span', { class: 'sec-n' }, g.icon), g.group),
     g.items.map(f => control(f, getPath(settings, f.key), set(f), list))));
   const device = h('div', { class: 'seg' }, [['desk', 'Desktop'], ['phone', 'Handy']].map(([d, l]) => h('button', {
     type: 'button', 'aria-pressed': String(d === 'desk'), onclick: e => { device.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); frame.parentElement.dataset.device = d; },
   }, l)));
-  main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Design & Seite'), h('p', { class: 'muted' }, 'Änderungen erscheinen sofort in der Vorschau rechts. Live geht erst, was du unten veröffentlichst.')),
+  main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Design & Seite'), h('p', { class: 'muted' }, 'Änderungen erscheinen sofort in der Vorschau. Live geht erst, was du unten veröffentlichst.')),
     h('div', { class: 'design' },
-      h('div', { class: 'design-form' }, groups,
+      h('div', { class: 'design-form', 'data-cat': designCat }, designCats(), groups,
         h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => { if (window.confirm('Alle Einstellungen auf Standard zurücksetzen?')) { draft.settings = {}; log.settings.add('alles zurückgesetzt'); render(); } } }, 'Alles auf Standard')),
       h('div', { class: 'design-pv' }, h('div', { class: 'row' }, pageSel, device, h('button', { type: 'button', class: 'btn', onclick: () => refresh(true) }, '↻')), h('div', { class: 'pv-wrap', 'data-device': 'desk' }, frame, lock))));
   refresh(true);
