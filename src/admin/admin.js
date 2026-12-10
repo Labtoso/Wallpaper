@@ -302,7 +302,7 @@ function render() {
       h('div', { class: 'me' },
         h('img', { src: me.avatar_url + '&s=64', alt: '', width: 28, height: 28 }),
         h('span', {}, me.login),
-        h('button', { type: 'button', class: 'lnk', onclick: () => { if (!dirty() || confirmDiscard()) signOut(); } }, 'Abmelden'))),
+        h('button', { type: 'button', class: 'lnk', onclick: async () => { if (!dirty() || await confirmDiscard()) signOut(); } }, 'Abmelden'))),
     main,
     h('div', { class: 'adm-bar', id: 'bar' })));
   const grp = groupOf(view);
@@ -318,7 +318,30 @@ function render() {
   renderBar();
 }
 function go(id) { view = id; const g = groupOf(id); if (g) lastInGroup[g[0]] = id; render(); scrollTo(0, 0); }
-const confirmDiscard = () => window.confirm('Nicht veröffentlichte Änderungen gehen verloren. Trotzdem fortfahren?');
+// Own confirm dialog: phone browsers (iOS) silently answer window.confirm with
+// "no" after a few dialogs, which made "Verwerfen" do nothing.
+function ask(text, ok = 'OK', danger = false) {
+  return new Promise(resolve => {
+    const done = v => { ov.remove(); removeEventListener('keydown', key); resolve(v); };
+    const key = e => { if (e.key === 'Escape') done(false); };
+    const ov = h('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', onclick: e => { if (e.target === ov) done(false); } },
+      h('div', { class: 'ov-card ask' }, h('p', {}, text),
+        h('div', { class: 'actions' },
+          h('button', { type: 'button', class: 'btn', onclick: () => done(false) }, 'Abbrechen'),
+          h('button', { type: 'button', class: `btn ${danger ? 'btn-danger' : 'btn-main'}`, onclick: () => done(true) }, ok))));
+    addEventListener('keydown', key);
+    document.body.append(ov);
+    ov.querySelector('.btn:last-child').focus();
+  });
+}
+const confirmDiscard = () => ask('Nicht veröffentlichte Änderungen gehen verloren. Trotzdem fortfahren?', 'Verwerfen', true);
+async function discardAll() {
+  if (!(await confirmDiscard())) return;
+  try { await loadAll(); } catch (e) { toast(`Verwerfen fehlgeschlagen: ${e.message}`, 'err'); return; }
+  try { localStorage.removeItem('wp-preview'); } catch { /* ignore */ }
+  render();
+  toast('Änderungen verworfen.');
+}
 
 // The publish bar: pending changes, commit message, publish.
 function renderBar() {
@@ -336,7 +359,7 @@ function renderBar() {
       h('summary', {}, h('b', {}, `${list.length} ${list.length === 1 ? 'Änderung' : 'Änderungen'}`), uploads.length ? ` · ${uploads.length} Dateien, ${bytes(size)}` : ''),
       h('ul', {}, auto.split('\n').filter(l => l.startsWith('- ') || !auto.includes('\n')).map(l => h('li', {}, l.replace(/^- /, ''))))),
     h('label', { class: 'bar-msg' }, h('span', { class: 'visually-hidden' }, 'Beschreibung der Änderung'), msg),
-    h('button', { type: 'button', class: 'btn', onclick: () => { if (confirmDiscard()) { loadAll().then(render); } } }, 'Verwerfen'),
+    h('button', { type: 'button', class: 'btn', onclick: discardAll }, 'Verwerfen'),
     h('button', { type: 'button', class: 'btn btn-main', onclick: () => publish(msg.value.trim() || auto) }, 'Veröffentlichen'));
 }
 
@@ -812,8 +835,8 @@ function motifCard(p, m) {
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'lnk', onclick: () => { meta.cover = m.files[0].name; notePack(p.folder, 'Cover'); render(); } }, isCover ? '★ Cover' : '☆ Cover'),
       h('button', { type: 'button', class: 'lnk', onclick: toggleHidden }, hidden ? '◉ Einblenden' : '◌ Ausblenden'),
-      h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => {
-        if (!window.confirm(`„${m.title}“ (${m.files.length} ${m.files.length === 1 ? 'Datei' : 'Dateien'}) entfernen?`)) return;
+      h('button', { type: 'button', class: 'lnk lnk-danger', onclick: async () => {
+        if (!(await ask(`„${m.title}“ (${m.files.length} ${m.files.length === 1 ? 'Datei' : 'Dateien'}) entfernen?`, 'Entfernen', true))) return;
         for (const f of m.files) vfs.delete(f.path);
         note({ type: 'images-remove', pack: p.name, count: 1 });
         render();
@@ -907,10 +930,10 @@ function viewFolders(main) {
 }
 const subtreeIds = c => [c.id, ...c.children.flatMap(subtreeIds)];
 
-function removeCat(raw, node) {
+async function removeCat(raw, node) {
   const parent = raw.parent || '';
   const inside = packs().filter(p => subtreeIds(node).includes(p.meta.category)).length;
-  if (!window.confirm(`Ordner „${raw.name}“ löschen?${node.children.length || inside ? `\nUnterordner und ${inside} Packs wandern eine Ebene nach oben.` : ''}`)) return;
+  if (!(await ask(`Ordner „${raw.name}“ löschen?${node.children.length || inside ? ` Unterordner und ${inside} Packs wandern eine Ebene nach oben.` : ''}`, 'Löschen', true))) return;
   for (const c of draft.categories) if (c.parent === raw.id) c.parent = parent;
   for (const m of Object.values(draft.packs)) if (m.category === raw.id) m.category = parent;
   draft.categories = draft.categories.filter(c => c.id !== raw.id);
@@ -966,7 +989,7 @@ function viewDesign(main) {
   main.append(h('header', { class: 'v-head' }, h('h1', {}, 'Design & Seite'), h('p', { class: 'muted' }, 'Änderungen erscheinen sofort in der Vorschau. Live geht erst, was du unten veröffentlichst.')),
     h('div', { class: 'design' },
       h('div', { class: 'design-form', 'data-cat': designCat }, designCats(), groups,
-        h('button', { type: 'button', class: 'lnk lnk-danger', onclick: () => { if (window.confirm('Alle Einstellungen auf Standard zurücksetzen?')) { draft.settings = {}; log.settings.add('alles zurückgesetzt'); render(); } } }, 'Alles auf Standard')),
+        h('button', { type: 'button', class: 'lnk lnk-danger', onclick: async () => { if (await ask('Alle Einstellungen auf Standard zurücksetzen?', 'Zurücksetzen', true)) { draft.settings = {}; log.settings.add('alles zurückgesetzt'); render(); } } }, 'Alles auf Standard')),
       h('div', { class: 'design-pv' }, h('div', { class: 'row' }, pageSel, device, h('button', { type: 'button', class: 'btn', onclick: () => refresh(true) }, '↻')), h('div', { class: 'pv-wrap', 'data-device': 'desk' }, frame, lock))));
   refresh(true);
 }
@@ -1102,7 +1125,7 @@ function viewSecurity(main) {
       vault.has() ? h('button', { type: 'button', class: 'btn', onclick: () => { vault.clear(); vault.setSession(gh.token); toast('Gemerkter Zugang gelöscht.'); render(); } }, 'Gerät vergessen') : h('button', { type: 'button', class: 'btn', onclick: async () => { await vault.save(gh.token); toast('Dieses Gerät ist jetzt gemerkt.'); render(); } }, 'Dieses Gerät merken'),
       h('a', { class: 'btn', href: 'https://github.com/settings/personal-access-tokens', target: '_blank', rel: 'noopener noreferrer' }, 'Token bei GitHub verwalten oder widerrufen'),
       h('a', { class: 'btn', href: TOKEN_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Neuen Token erzeugen'),
-      h('button', { type: 'button', class: 'btn btn-danger', onclick: () => { if (!dirty() || confirmDiscard()) signOut(); } }, 'Abmelden')));
+      h('button', { type: 'button', class: 'btn btn-danger', onclick: async () => { if (!dirty() || await confirmDiscard()) signOut(); } }, 'Abmelden')));
 }
 const row = (k, v) => h('div', { class: 'kv' }, h('span', { class: 'muted' }, k), h('span', {}, v));
 

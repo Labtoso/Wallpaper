@@ -27,9 +27,5 @@ jobs:
           restore-keys: ai-check-
       - run: npm run build
       - run: node scripts/ai-prepare.mjs
-        env:
-          AI_COMPARE: '1'
-          AI_MODELS: 'Xenova/clip-vit-base-patch32,Xenova/mobileclip_s0,Xenova/clip-vit-base-patch16'
-      - run: node scripts/ai-prepare.mjs
       - run: npm i --no-save playwright && npx playwright install --with-deps chromium
       - run: node tests/e2e/ai-upload.cjs
