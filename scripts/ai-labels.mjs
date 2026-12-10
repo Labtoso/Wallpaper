@@ -4,10 +4,9 @@
 // Prompts describe what is visible, which helps CLIP far more than bare names.
 
 // Stage 1: where the picture comes from. Game titles are used as prefix.
+// 2d pixel games (Terraria, Stardew) are left out: CLIP confuses them with blocky Minecraft textures.
 export const SOURCES = [
   ['minecraft', 'Minecraft', ['a screenshot of Minecraft', 'a Minecraft shader screenshot with blocky terrain', 'a blocky voxel landscape from Minecraft']],
-  ['terraria', 'Terraria', ['a screenshot of Terraria', 'a 2d pixel art side view from Terraria']],
-  ['stardew', 'Stardew Valley', ['a screenshot of Stardew Valley', 'a cozy pixel art farm from Stardew Valley']],
   ['zelda', 'Zelda', ['a screenshot of The Legend of Zelda Breath of the Wild', 'Hyrule landscape from Zelda Tears of the Kingdom']],
   ['genshin', 'Genshin Impact', ['a screenshot of Genshin Impact', 'anime style open world from Genshin Impact']],
   ['fortnite', 'Fortnite', ['a screenshot of Fortnite', 'a colorful cartoon battle royale scene from Fortnite']],
@@ -33,7 +32,7 @@ export const MINECRAFT = [
   ['an old growth taiga with giant spruce trees and podzol', 'Old Growth Taiga'],
   ['a jungle biome with tall jungle trees, vines and cocoa', 'Jungle'],
   ['a bamboo jungle biome with dense bamboo', 'Bamboo Jungle'],
-  ['a mangrove swamp biome with mangrove roots and mud', 'Mangrove Swamp'],
+  ['a mangrove swamp biome with mangrove trees on tall roots in shallow muddy water', 'Mangrove Swamp'],
   ['a swamp biome with murky water, lily pads and vines', 'Swamp'],
   ['a plains biome with grass and flowers', 'Plains'],
   ['a sunflower plains biome with sunflowers', 'Sunflower Plains'],
@@ -49,7 +48,7 @@ export const MINECRAFT = [
   ['stony peaks mountains with stone cliffs', 'Stony Peaks'],
   ['windswept hills with steep stone cliffs', 'Windswept Hills'],
   ['a river winding through the landscape', 'River'],
-  ['a sandy beach next to the ocean', 'Beach'],
+  ['a sandy beach next to the ocean', 'Beach'], ['a tropical beach with palm trees at the sea', 'Tropical Beach'],
   ['a warm ocean with colorful coral reefs underwater', 'Warm Ocean'],
   ['a deep ocean underwater with kelp and seagrass', 'Deep Ocean'],
   ['a frozen ocean with icebergs', 'Frozen Ocean'],
@@ -58,7 +57,7 @@ export const MINECRAFT = [
   ['a deep dark biome with sculk and darkness', 'Deep Dark'],
   ['a large cave with ores and lava', 'Cave'],
   ['a crimson forest in the nether with red huge fungi', 'Crimson Forest'],
-  ['a warped forest in the nether with teal fungi', 'Warped Forest'],
+  ['a warped forest in the dark red nether with teal fungi and glowing shroomlights', 'Warped Forest'],
   ['a soul sand valley in the nether with blue soul fire', 'Soul Sand Valley'],
   ['basalt deltas in the nether with grey basalt pillars', 'Basalt Deltas'],
   ['the nether wastes with netherrack and lava lakes', 'Nether Wastes'],
