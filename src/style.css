@@ -27,20 +27,22 @@
   --calm: 'INFM' 0, 'BNCE' 0, 'SPAC' 0;
   --loose: 'INFM' 100, 'BNCE' 100, 'SPAC' 0;
 }
-[data-theme='dark'] {
-  --bg: #0f0f0d; --bg-2: #171714; --bg-3: #20201c;
-  --ink: #ece8df; --mute: #8f8b81; --faint: #4a4842; --line: #2a2925;
-  --accent: var(--accent-custom, #ff5b1f); --accent-ink: #0f0f0d;
-  --scrim: rgba(8, 8, 7, .72);
-  color-scheme: dark;
+/* Fallback colours (theme "Canyon Clay"). The chosen theme comes from
+   src/palette.js as <style id="palette"> and wins over these (:where = 0 specificity). */
+:where([data-theme='dark']) {
+  --bg: #140c0a; --bg-2: #1c1411; --bg-3: #251d1a;
+  --ink: #eee8e6; --mute: #a79c98; --faint: #5a504d; --line: #302825;
+  --accent: var(--accent-custom, #e37547); --accent-ink: #140c0a;
+  --scrim: #140c0ac4;
 }
-[data-theme='light'] {
-  --bg: #f1eee7; --bg-2: #e7e3d9; --bg-3: #dcd7cb;
-  --ink: #131311; --mute: #65625a; --faint: #aaa598; --line: #d2cdc1;
-  --accent: var(--accent-custom, #e0430c); --accent-ink: #f8f6f1;
-  --scrim: rgba(241, 238, 231, .78);
-  color-scheme: light;
+:where([data-theme='light']) {
+  --bg: #f5efec; --bg-2: #eae4e2; --bg-3: #ddd8d5;
+  --ink: #151313; --mute: #645f5d; --faint: #aca6a4; --line: #d4cecc;
+  --accent: var(--accent-custom, #b64c1b); --accent-ink: #f5efec;
+  --scrim: #f5efecc4;
 }
+[data-theme='dark'] { color-scheme: dark; }
+[data-theme='light'] { color-scheme: light; }
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -192,7 +194,7 @@ img { display: block; max-width: 100%; }
 .swatch-all { background: conic-gradient(#c8392b, #dc7a2a, #d9b52e, #4f8a3c, #2a9a92, #2f62b8, #6d4bb3, #c84f8f, #c8392b); }
 .count { white-space: nowrap; color: var(--ink); font-size: 12px; }
 .count b { color: var(--mute); font-weight: 400; }
-.sort-m, #hero-zip { display: none; }
+.sort-m, #hero-zip[hidden] { display: none; }
 
 /* ---------- Sheet ---------- */
 .sheet { display: flex; flex-wrap: wrap; gap: calc(var(--gap) * 3) var(--gap); padding: clamp(22px, 3vw, 44px) var(--pad) 80px; }

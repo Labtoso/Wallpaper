@@ -1,3 +1,5 @@
+import { THEMES, DEFAULT_THEME, DEFAULT_CUSTOM } from './palette.js';
+
 // Shared by the site, the admin panel and the build (Node): settings schema,
 // defaults, categories, file naming and change summaries. No DOM, no Node APIs.
 
@@ -87,7 +89,8 @@ export const SCHEMA = [
     { key: 'home.showFolders', type: 'toggle', label: 'Ordner auf der Startseite zeigen', default: true },
   ] },
   { group: 'Design', icon: '◆', items: [
-    { key: 'design.accent', type: 'color', label: 'Akzentfarbe', default: '#ff5b1f' },
+    { key: 'design.palette', type: 'palette', label: 'Farben', default: DEFAULT_THEME, options: [...THEMES.map(t => [t[0], t[1], t[2]]), ['custom', 'Eigene Farbe', 'Aus einer Farbe deiner Wahl']] },
+    { key: 'design.custom', type: 'color', label: 'Eigene Farbe', default: DEFAULT_CUSTOM, inline: true },
     { key: 'design.theme', type: 'choice', label: 'Standard-Darstellung', default: 'system', options: [['system', 'Wie System'], ['dark', 'Dunkel'], ['light', 'Hell']] },
     { key: 'design.themeToggle', type: 'toggle', label: 'Hell/Dunkel-Schalter zeigen', default: true },
     { key: 'design.font', type: 'choice', label: 'Schrift', default: 'hand', options: [['hand', 'Handschrift'], ['mono', 'Schreibmaschine'], ['system', 'Schlicht']] },
@@ -172,7 +175,7 @@ export function resolveSettings(raw = {}) {
 function clean(f, v) {
   if (v === undefined || v === null) return f.default;
   switch (f.type) {
-    case 'choice': return f.options.some(o => o[0] === v) ? v : f.default;
+    case 'choice': case 'palette': return f.options.some(o => o[0] === v) ? v : f.default;
     case 'toggle': return Boolean(v);
     case 'range': case 'number': {
       const n = Number(v);

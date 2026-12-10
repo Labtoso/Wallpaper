@@ -1,4 +1,5 @@
 import { resolveSettings, categoryTree, subtree } from './shared.js';
+import { palette, paletteCss } from './palette.js';
 import { ASPECTS, FORMATS, targetSize, bestVariant, layout, outputFormat, isPassthrough, render, save, saveUrl, zip } from './export.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -33,7 +34,8 @@ const { gsap, Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger } = windo
 gsap.registerPlugin(Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger);
 gsap.defaults({ ease: 'expo.out', duration: 0.8 });
 if (reduced.matches) gsap.globalTimeline.timeScale(30);
-const THEME_BG = { dark: '#0f0f0d', light: '#f1eee7' };
+// background of each look, from the chosen colour theme (set in applySettings)
+let THEME_BG = (p => ({ dark: p.dark.bg, light: p.light.bg }))(palette({}));
 const themeBg = () => THEME_BG[document.documentElement.dataset.theme] || THEME_BG.dark;
 const transparent = hex => hex + '00';
 const norm = s => String(s).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFKD').replace(/[̀-ͯ]/g, '');
@@ -57,7 +59,7 @@ function hue(hex) {
 }
 
 // ---------------------------------------------------------------- state
-const state = { pack: '', q: '', format: 'all', color: 'all', sort: 'pack' };
+const state = { pack: '', cat: '', q: '', format: 'all', color: 'all', sort: 'pack' };
 let data = { packs: [], motifs: [], categories: [], settings: resolveSettings({}) };
 let scope = [];          // motifs that belong to the current page
 let route = { type: 'home' };
@@ -69,6 +71,7 @@ const els = new Map();
 function readUrl() {
   const p = new URLSearchParams(location.search);
   state.pack = p.get('pack') || '';
+  state.cat = p.get('kategorie') || '';
   state.q = p.get('q') || '';
   state.format = ['desktop', 'mobile'].includes(p.get('format')) ? p.get('format') : 'all';
   state.color = FAMILIES[p.get('farbe')] ? p.get('farbe') : 'all';
@@ -76,7 +79,7 @@ function readUrl() {
 }
 function writeUrl() {
   const p = new URLSearchParams();
-  if (state.pack && route.type === 'home') p.set('pack', state.pack);
+  if (state.cat && route.type === 'home') p.set('kategorie', state.cat);
   if (state.q) p.set('q', state.q);
   if (state.format !== 'all') p.set('format', state.format);
   if (state.color !== 'all') p.set('farbe', state.color);
@@ -132,9 +135,11 @@ async function load() {
 }
 
 function filtered() {
+  const catPacks = route.type === 'home' && state.cat ? packsOfTab(state.cat) : null;
   const tokens = norm(state.q).split(/\s+/).filter(Boolean);
   let out = scope.filter(m =>
     (!state.pack || m.pack === state.pack) &&
+    (!catPacks || catPacks.has(m.pack)) &&
     (state.format === 'all' || (state.format === 'desktop' ? m.wide : m.tall)) &&
     (state.color === 'all' || m.variants.some(v => v.family === state.color)) &&
     tokens.every(t => m.searchText.includes(t)));
@@ -151,16 +156,31 @@ function filtered() {
 }
 const shown = m => (state.format === 'mobile' ? m.tall : state.format === 'desktop' ? m.wide : null) || m.primary;
 
-// ---------------------------------------------------------------- pack tabs (home)
+// ---------------------------------------------------------------- category tabs (home)
+// The bar above the gallery offers the top folders only ("Alle", then each
+// root category). Packs are reached through their folder. Listed packs that sit
+// in no folder are gathered under "Normal".
+const LOOSE = 'normal';
+const rootOf = catId => catById(catId)?.trail?.[0]?.id || '';
+function packsOfTab(tab) {
+  return new Set(data.packs.filter(p => p.listed && (tab === LOOSE ? !rootOf(p.category) : rootOf(p.category) === tab)).map(p => p.slug));
+}
+const motifsOfTab = tab => { const set = tab ? packsOfTab(tab) : null; return set ? scope.filter(m => set.has(m.pack)) : scope; };
+function tabRows() {
+  const rows = data.tree.roots.map(c => ({ id: c.id, name: c.name, count: motifsOfTab(c.id).length }));
+  const loose = motifsOfTab(LOOSE).length;
+  if (loose) rows.unshift({ id: LOOSE, name: 'Normal', count: loose });
+  return [{ id: '', name: 'Alle', count: scope.length }, ...rows.filter(r => r.count)];
+}
+
 let deckApi = null;
 function renderTabs() {
   const tabs = $('#tabs');
   const squiggle = $('#squiggle');
-  const rows = [{ slug: '', name: 'Alle', count: scope.length }, ...data.packs.filter(p => p.listed)];
-  tabs.replaceChildren(squiggle, ...rows.map(p => h('button', {
-    type: 'button', class: 'tab', 'data-pack': p.slug, 'aria-pressed': String(state.pack === p.slug),
-    onclick: () => setPack(p.slug),
-  }, h('span', { class: 'tab-n' }, p.name), h('sup', {}, String(p.count)))));
+  tabs.replaceChildren(squiggle, ...tabRows().map(c => h('button', {
+    type: 'button', class: 'tab', 'data-cat': c.id, 'aria-pressed': String(state.cat === c.id),
+    onclick: () => setCat(c.id),
+  }, h('span', { class: 'tab-n' }, c.name), h('sup', {}, String(c.count)))));
   document.fonts.ready.then(() => {
     moveSquiggle(false);
     const split = SplitText.create('#tabs .tab-n', { type: 'chars', mask: 'chars' });
@@ -199,16 +219,21 @@ function moveSquiggle(draw = true) {
     gsap.fromTo(sq.querySelector('path'), { strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: 0.8, ease: 'power2.out', delay: 0.15 });
     gsap.fromTo(active, { scale: 0.96 }, { scale: 1, duration: 0.7, ease: 'expo.out' });
   } else gsap.set(sq, { x, width: w });
-  active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
+  // Only scroll the tab row sideways. scrollIntoView() would also scroll the page
+  // (on phones on every resize from the address bar) and, inside the admin
+  // preview iframe, the admin page itself down to the preview.
+  const row = $('#tabs');
+  const left = x < row.scrollLeft ? x : x + active.offsetWidth > row.scrollLeft + row.clientWidth ? x + active.offsetWidth - row.clientWidth : row.scrollLeft;
+  if (left !== row.scrollLeft) row.scrollTo({ left, behavior: draw && !reduced.matches ? 'smooth' : 'auto' });
 }
 addEventListener('resize', () => moveSquiggle(false));
 
-function setPack(slug) {
-  if (state.pack === slug) return;
-  state.pack = slug;
-  document.querySelectorAll('#tabs .tab').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.pack === slug)));
+function setCat(id) {
+  if (state.cat === id) return;
+  state.cat = id;
+  document.querySelectorAll('#tabs .tab').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cat === id)));
   moveSquiggle();
-  deckApi?.show(slug ? data.motifs.filter(m => m.pack === slug) : scope);
+  deckApi?.show(motifsOfTab(id));
   update();
 }
 
@@ -228,7 +253,7 @@ function renderControls() {
     });
   }
   $('#color-toggle').addEventListener('click', () => toggleColors(!colorsOpen));
-  $('#hero-zip').addEventListener('click', () => openPackDialog(data.packs.find(p => p.slug === state.pack)));
+  $('#hero-zip').addEventListener('click', () => { const c = catById(state.cat); if (c) location.href = catUrl(c) + (PREVIEW ? '?vorschau' : ''); });
   $('#f-sort-m').addEventListener('change', e => { state.sort = e.target.value; update(); });
   const q = $('#q');
   q.value = state.q;
@@ -236,10 +261,10 @@ function renderControls() {
   q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { state.q = q.value.trim(); update(); }, 120); });
   q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; state.q = ''; update(); q.blur(); } });
   $('#reset').addEventListener('click', () => {
-    const hadPack = state.pack && route.type === 'home';
+    const hadCat = state.cat && route.type === 'home';
     Object.assign(state, { q: '', format: 'all', color: 'all', sort: S.gallery.sort });
     q.value = '';
-    if (hadPack) setPack(''); else update();
+    if (hadCat) setCat(''); else update();
   });
   $('#pack-zip').addEventListener('click', () => openPackDialog(data.packs.find(p => p.slug === state.pack)));
 }
@@ -286,9 +311,11 @@ function syncControls() {
   const zipBtn = $('#pack-zip');
   zipBtn.hidden = !pack || !S.downloads.zip || route.type === 'pack'; // the pack page has its own big button
   if (pack) zipBtn.textContent = `Pack laden · ${bytes(pack.zipBytes)}`;
+  // On the home page the hero button leads into the chosen folder, where its packs are.
   const heroZip = $('#hero-zip');
-  heroZip.hidden = !pack || !S.downloads.zip;
-  if (pack) heroZip.textContent = `ZIP · ${bytes(pack.zipBytes)}`;
+  const cat = route.type === 'home' ? catById(state.cat) : null;
+  heroZip.hidden = !cat;
+  if (cat) heroZip.textContent = `Packs in ${cat.name} →`;
   const countEl = $('#count');
   const total = scope.length;
   const from = { v: countEl._v ?? list.length };
@@ -384,6 +411,12 @@ function update({ animate = true } = {}) {
   list = filtered();
   writeUrl();
   const sheet = $('#sheet');
+  // Filtering from further down the gallery: start the new results at the top
+  // of the gallery, otherwise a shorter list leaves the page at the footer.
+  if (animate) {
+    const gap = sheet.getBoundingClientRect().top - $('#controls').getBoundingClientRect().bottom;
+    if (gap < -1) window.scrollTo({ top: scrollY + gap, behavior: 'instant' });
+  }
   const before = [...sheet.children].filter(el => el._shown);
   const flip = animate && before.length && list.length <= 160 && !reduced.matches;
   const state = flip ? Flip.getState(before) : null;
@@ -882,7 +915,7 @@ function openPackDialog(pack) {
     label.textContent = dark ? 'Hell' : 'Dunkel';
     btn.setAttribute('aria-pressed', String(!dark));
     btn.title = dark ? 'Helle Darstellung' : 'Dunkle Darstellung';
-    meta.content = dark ? '#0f0f0d' : '#f1eee7';
+    meta.content = themeBg();
   };
   sync();
   btn.addEventListener('click', () => {
@@ -908,9 +941,13 @@ function applySettings(st) {
     hover: st.gallery.hover, size: st.gallery.size, filters: String(st.gallery.filters),
   });
   if (st.design.grain) root.grain = ''; else delete root.grain;
-  const accent = st.design.accent !== '#ff5b1f' ? st.design.accent : '';
-  if (accent) document.documentElement.style.setProperty('--accent-custom', accent);
-  else document.documentElement.style.removeProperty('--accent-custom');
+  const pal = palette(st.design);
+  THEME_BG = { dark: pal.dark.bg, light: pal.light.bg };
+  let style = document.getElementById('palette');
+  if (!style) document.head.append(style = h('style', { id: 'palette' }));
+  style.textContent = paletteCss(st.design);
+  document.querySelector('meta[name="theme-color"]').content = themeBg();
+  document.documentElement.style.removeProperty('--accent-custom');
   if (PREVIEW) {
     let saved = null;
     try { saved = localStorage.getItem('theme'); } catch { /* private */ }
@@ -975,7 +1012,11 @@ function setupRoute() {
   }
   if (route.type === 'missing') return notFound('Seite nicht gefunden');
   scope = data.motifs.filter(m => m.packInfo?.listed);
-  if (!data.packs.some(p => p.slug === state.pack && p.listed)) state.pack = '';
+  // Old links with ?pack= open the folder that pack belongs to.
+  const oldPack = data.packs.find(p => p.slug === state.pack && p.listed);
+  if (oldPack && !state.cat) state.cat = rootOf(oldPack.category) || LOOSE;
+  state.pack = '';
+  if (!tabRows().some(r => r.id === state.cat)) state.cat = '';
   $('#sheet').dataset.layout = S.gallery.layout;
   $('#sheet').dataset.captions = S.gallery.captions;
   if (S.intro.style === 'none') hero.hidden = true;
@@ -1146,7 +1187,7 @@ async function startIntro() {
   catch (error) { $('#hero').hidden = true; throw error; }
   try { deckApi = mod.intro({
     hero: $('#hero'), deck: $('#deck'), counter: $('#hero-count'), shuffleButton: $('#shuffle'),
-    motifs: state.pack ? data.motifs.filter(m => m.pack === state.pack) : scope,
+    motifs: motifsOfTab(state.cat),
     reduced, onOpen: (slug, el) => openViewer(slug, el), speed: S.intro.speed,
   }); } catch (error) { $('#hero').hidden = true; throw error; }  // never leave an empty hero
 }
