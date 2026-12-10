@@ -15,13 +15,16 @@ const SAME = { 'at Night': /night|star|moon|milky|aurora|northern|neon|deep dark
 
 export function describe(img, labels) {
   const sources = softmax(labels.sources.map(([key, prefix, e]) => ({ key, prefix, score: dot(e, img) })), labels.scale);
+  // Minecraft is by far the most common source here and CLIP knows it well:
+  // it wins whenever it is a serious candidate; other games need a clear lead.
+  const mc = sources.find(r => r.key === 'minecraft');
   const src = sources[0];
-  const game = src.prefix && src.p > 0.4 ? src : null;
+  const game = mc.p > 0.2 ? mc : src.prefix && src.p > 0.6 ? src : null;
   const set = game?.key === 'minecraft' ? labels.sets.minecraft : labels.sets.generic;
   const subject = softmax(set.map(([title, e]) => ({ title, score: dot(e, img) })), labels.scale)[0];
   const cond = softmax(labels.conditions.map(([title, e]) => ({ title, score: dot(e, img) })), labels.scale)[0];
   const useCond = cond.title && cond.p > 0.7 && !SAME[cond.title]?.test(subject.title);
   const title = [game?.prefix, subject.title, useCond ? cond.title : ''].filter(Boolean).join(' ');
-  return { title, source: game?.prefix || '', confidence: Math.round(subject.p * 100) / 100 };
+  return { title, source: game?.prefix || '', confidence: Math.round(subject.p * 100) / 100, debug: sources.slice(0, 2).map(r => `${r.key} ${Math.round(r.p * 100)}`).join('/') };
 }
 export const unit = v => { const n = Math.hypot(...v) || 1; return v.map(x => x / n); };

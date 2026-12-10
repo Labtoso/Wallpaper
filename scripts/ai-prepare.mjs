@@ -61,7 +61,7 @@ async function prepare(model) {
     const image = await RawImage.read(file);
     const { image_embeds } = await vision(await processor(image));
     const r = describe(unit(image_embeds.tolist()[0]), labels);
-    results.push(`${path.basename(file)} → ${r.title} (${Math.round(r.confidence * 100)} %)`);
+    results.push(`${path.basename(file)} → ${r.title} (${Math.round(r.confidence * 100)} %, ${r.debug})`);
   }
   return { labels, results };
 }
