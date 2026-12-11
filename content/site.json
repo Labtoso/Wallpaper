@@ -20,6 +20,14 @@
       "parent": "",
       "description": "Blöcke, Biome und gemütliche Szenen.",
       "order": 0
+    },
+    {
+      "id": "svg-scenes",
+      "name": "SVG Scenes",
+      "slug": "svg-scenes",
+      "parent": "",
+      "description": "",
+      "order": 1
     }
   ],
   "packs": {
