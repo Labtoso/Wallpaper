@@ -77,3 +77,18 @@ test('duplicate titles get a number in front', () => {
   assert.deepEqual(numberDuplicates(['01 Cherry Grove', '02 Cherry Grove'], ['cherry grove']).titles, ['03 cherry grove']);
   assert.deepEqual(numberDuplicates([], ['Taiga', 'Taiga', 'Beach']).titles, ['01 Taiga', '02 Taiga', 'Beach']);
 });
+
+// SVG browsing must not show Minecraft motifs even when a mixed pack belongs there.
+test('SVG category excludes Minecraft without changing pack membership', async () => {
+  const { categoryTree, motifInCategory } = await import('../src/shared.js');
+  const tree = categoryTree([
+    { id: 'svg-scenes', name: 'SVG Scenes' }, { id: 'sub', name: 'Sub', parent: 'svg-scenes' },
+    { id: 'minecraft', name: 'Minecraft' },
+  ]);
+  const ids = new Set(['svg-scenes', 'sub']);
+  assert.ok(motifInCategory({ category: 'sub', title: 'Mountain Lake' }, ids, tree));
+  assert.ok(!motifInCategory({ category: 'svg-scenes', title: 'Minecraft Lighthouse' }, ids, tree));
+  assert.ok(!motifInCategory({ category: 'sub', title: 'Snowy Plains', tags: ['minecraft'] }, ids, tree));
+  assert.ok(!motifInCategory({ category: 'minecraft', title: 'Lighthouse' }, ids, tree));
+  assert.ok(motifInCategory({ category: 'minecraft', title: 'Minecraft Lighthouse' }, new Set(['minecraft']), tree));
+});

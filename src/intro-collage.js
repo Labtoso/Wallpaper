@@ -6,7 +6,7 @@
 const { gsap, Draggable, ScrollTrigger } = window;
 
 const rand = gsap.utils.random;
-const MAX = 64;
+const MAX = 32;
 
 export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
@@ -16,20 +16,23 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   let ready = false;
   let size = { w: 0, h: 0 };
   let swapCall = null;
+  const limit = fine ? MAX : 16;
 
   function pick() {
-    return gsap.utils.shuffle([...pool]).slice(0, MAX).map(m => {
+    return gsap.utils.shuffle([...pool]).slice(0, limit).map(m => {
       const v = m.tall && m.wide ? (Math.random() < 0.35 ? m.tall : m.wide) : m.primary;
       return { m, v, ar: v.width / v.height };
     });
   }
 
   function build(items) {
-    cards.forEach(c => { c.drag?.kill(); c.ambient?.forEach(t => t.kill()); });
+    cards.forEach(c => {
+      c.drag?.kill(); c.float?.kill(); c.swap?.kill(); gsap.killTweensOf([c.el, c.p]);
+    });
     deck.replaceChildren();
     cards = items.map(({ m, v, ar }) => {
       const img = document.createElement('img');
-      img.src = v.thumb; img.alt = ''; img.decoding = 'sync'; img.draggable = false;
+      img.src = v.thumb; img.alt = ''; img.decoding = 'async'; img.draggable = false;
       const a = document.createElement('span'); a.className = 'card-a'; a.append(img);
       const p = document.createElement('span'); p.className = 'card-p'; p.append(a);
       const el = document.createElement('button');
@@ -39,7 +42,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       el.append(p);
       gsap.set(p, { transformPerspective: 900 });
       const card = { el, p, a, img, m, v, ar };
-      if (!fine) el.addEventListener('click', () => { if (ready) onOpen(m.slug, el); });
+      el.addEventListener('click', e => { if (ready && (!fine || e.detail === 0)) onOpen(m.slug, el); });
       deck.append(el);
       return card;
     });
@@ -82,10 +85,9 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   function deal({ quick = false } = {}) {
     ready = false;
     hero.classList.remove('ready');
-    const n = cards.length;
     if (reduced.matches) {
       cards.forEach(c => gsap.set(c.el, { x: 0, y: 0, rotation: c.rot, scale: 1, autoAlpha: 1 }));
-      counter.textContent = label(n);
+      counter.textContent = label(pool.length);
       afterDeal();
       return Promise.resolve();
     }
@@ -93,25 +95,18 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     cards.forEach((c, i) => gsap.set(c.el, { ...stacks[i], autoAlpha: 0, zIndex: i + 1 }));
     const tl = gsap.timeline({ onComplete: afterDeal });
     // 1. cards drop onto the stack, faster and faster
-    let k = 0;
-    tl.fromTo(cards.map(c => c.el), { autoAlpha: 0, yPercent: -18, scale: i => stacks[i].scale * 1.12 }, {
-      autoAlpha: 1, yPercent: 0, scale: i => stacks[i].scale,
-      duration: quick ? 0.35 : 0.45, ease: 'power3.out',
-      stagger: {
-        amount: quick ? 0.45 : Math.min(2.2, 0.55 + n * 0.06), ease: 'power2.out',
-        onStart() { k++; counter.textContent = label(k); },
-      },
+    counter.textContent = label(pool.length);
+    tl.fromTo(cards.map(c => c.el), { autoAlpha: 0, yPercent: -8 }, {
+      autoAlpha: 1, yPercent: 0, duration: quick ? 0.18 : 0.24, ease: 'power2.out',
+      stagger: { amount: quick ? 0.12 : 0.24 },
     }, 0);
-    // a short breath, the stack tightens
-    tl.to(cards.map(c => c.el), { scale: i => stacks[i].scale * 0.94, duration: 0.22, ease: 'power2.inOut' }, '+=0.05');
-    // 2. deal: top card first, springy settle
-    tl.add(() => cards.forEach(c => { c.el.style.zIndex = String(Math.round(c.depth * 100)); }));
     const order = [...cards].reverse();
+    tl.add(() => cards.forEach(c => { c.el.style.zIndex = String(Math.round(c.depth * 100)); }), quick ? 0.10 : 0.20);
     tl.to(order.map(c => c.el), {
       x: 0, y: 0, scale: 1, rotation: i => order[i].rot,
-      duration: 1.3, ease: 'elastic.out(1, 0.78)',
-      stagger: { amount: Math.min(0.7, 0.2 + n * 0.012) },
-    });
+      duration: quick ? 0.36 : 0.64, ease: 'power3.out',
+      stagger: { amount: quick ? 0.14 : 0.26 },
+    }, quick ? 0.10 : 0.20);
     return tl.then();
   }
 
@@ -119,38 +114,45 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     ready = true;
     hero.classList.add('ready');
     cards.forEach(c => {
-      if (!reduced.matches) startAmbient(c);
+      if (fine && !reduced.matches) startAmbient(c);
       if (fine) makeDraggable(c);
     });
-    startSwaps();
+    if (fine) startSwaps();
   }
 
   // ---------------------------------------------------------------- leave animations
-  function scatter() {
+  function pauseCards() {
     stopSwaps();
+    for (const c of cards) {
+      c.drag?.disable();
+      c.swap?.kill();
+      c.float?.pause();
+    }
+  }
+
+  function scatter() {
+    pauseCards();
     ready = false;
     hero.classList.remove('ready');
     if (reduced.matches || !cards.length) return Promise.resolve();
-    cards.forEach(c => c.drag?.disable());
     const cx = size.w / 2, cy = size.h / 2;
     return gsap.to(cards.map(c => c.el), {
       x: i => gsap.getProperty(cards[i].el, 'x') + (cards[i].x - cx) * 1.5,
       y: i => gsap.getProperty(cards[i].el, 'y') + (cards[i].y - cy) * 1.5 + 50,
       rotation: () => rand(-35, 35), scale: 0.65, autoAlpha: 0,
-      duration: 0.55, ease: 'power3.in', stagger: { amount: 0.22, from: 'random' },
+      duration: 0.18, ease: 'power2.in', stagger: { amount: 0.08, from: 'random' },
     }).then();
   }
 
   function gatherToStack() {
-    stopSwaps();
+    pauseCards();
     ready = false;
     hero.classList.remove('ready');
     if (reduced.matches) return Promise.resolve();
-    cards.forEach(c => c.drag?.disable());
     return gsap.to(cards.map(c => c.el), {
       x: i => stackVars(cards[i], i).x, y: i => stackVars(cards[i], i).y,
       rotation: () => rand(-8, 8), scale: i => stackVars(cards[i], i).scale, autoAlpha: 0,
-      duration: 0.7, ease: 'power4.inOut', stagger: { amount: 0.3, from: 'random' },
+      duration: 0.30, ease: 'power2.inOut', stagger: { amount: 0.10, from: 'random' },
     }).then();
   }
 
@@ -158,11 +160,10 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   function startAmbient(c) {
     const amp = 5 + c.depth * 8;
     gsap.set(c.a, { x: 0, y: 0, rotation: 0 });
-    c.ambient = [
-      gsap.to(c.a, { x: rand(-amp, amp), duration: rand(3.2, 5.5), ease: 'sine.inOut', repeat: -1, yoyo: true }),
-      gsap.to(c.a, { y: rand(-amp, amp), duration: rand(3.8, 6.5), ease: 'sine.inOut', repeat: -1, yoyo: true }),
-      gsap.to(c.a, { rotation: rand(-1.6, 1.6), duration: rand(4.5, 7.5), ease: 'sine.inOut', repeat: -1, yoyo: true }),
-    ];
+    c.float = gsap.to(c.a, {
+      x: rand(-amp, amp), y: rand(-amp, amp), rotation: rand(-1.6, 1.6), duration: rand(4, 7),
+      ease: 'sine.inOut', repeat: -1, yoyo: true, paused: !visible || document.hidden,
+    });
   }
 
   // ---------------------------------------------------------------- live: swaps
@@ -185,7 +186,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       a.el.style.zIndex = String(Math.max(+a.el.style.zIndex, +b.el.style.zIndex) + 1);
       for (const c of [a, b]) {
         c.busy = true;
-        gsap.timeline({ onComplete: () => { c.busy = false; } })
+        c.swap = gsap.timeline({ onComplete: () => { c.busy = false; } })
           .to(c.el, { scale: 0.92, duration: 0.35, ease: 'power2.out' })
           .to(c.el, { x: c.home.x, y: c.home.y, rotation: c.home.rot, duration: 1.3, ease: 'expo.inOut' }, 0.1)
           .to(c.el, { scale: 1, duration: 0.7, ease: 'back.out(2)' }, '-=0.45');
@@ -235,7 +236,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   let queued = false;
   function field() {
     queued = false;
-    if (!ready) return;
+    if (!ready || !visible || document.hidden || reduced.matches) return;
     const rect = deck.getBoundingClientRect();
     const R = Math.max(160, Math.min(size.w, size.h) * 0.32);
     const scroll = Math.min(window.scrollY, size.h * 1.2);
@@ -255,7 +256,8 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     }
   }
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(field); } };
-  if (!reduced.matches) {
+  const syncFloat = () => cards.forEach(c => c.float?.paused(!visible || document.hidden || reduced.matches || !ready));
+  if (fine && !reduced.matches) {
     hero.addEventListener('pointermove', e => {
       if (e.pointerType !== 'mouse') return;
       const r = hero.getBoundingClientRect();
@@ -266,8 +268,10 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     addEventListener('scroll', () => { if (window.scrollY < size.h * 1.3) queue(); }, { passive: true });
     new IntersectionObserver(([e]) => {
       visible = e.isIntersecting;
-      cards.forEach(c => c.ambient?.forEach(t => (visible ? t.resume() : t.pause())));
+      syncFloat();
     }).observe(hero);
+    document.addEventListener('visibilitychange', syncFloat);
+    reduced.addEventListener('change', syncFloat);
   }
 
   // ---------------------------------------------------------------- resize
@@ -276,7 +280,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (!ready || (Math.abs(deck.clientWidth - size.w) < 2 && Math.abs(deck.clientHeight - size.h) < 2)) return;
-      cards.forEach(c => { c.drag?.kill(); c.drag = null; });
+      cards.forEach(c => { c.drag?.kill(); c.drag = null; c.swap?.kill(); c.busy = false; });
       layout();
       gsap.to(cards.map(c => c.el), { x: 0, y: 0, rotation: i => cards[i].rot, duration: 0.8, ease: 'expo.out' });
       if (fine) cards.forEach(makeDraggable);
@@ -295,22 +299,25 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   async function run() {
     if (running) return;
     running = true;
-    let first = !cards.length;
-    while (pending) {
-      const next = pending; pending = null;
-      if (next.list) pool = next.list;
-      if (cards.length) await (next.mode === 'scatter' ? scatter() : gatherToStack());
-      build(pick());
-      layout();
-      await decoded();
-      await deal({ quick: !first });
-      first = false;
-    }
-    running = false;
+    try {
+      let first = !cards.length;
+      while (pending) {
+        let next = pending; pending = null;
+        if (cards.length) await (next.mode === 'scatter' ? scatter() : gatherToStack());
+        // A tab clicked during the exit animation replaces the pending deal.
+        if (pending) { next = pending; pending = null; }
+        pool = next.list;
+        build(pick());
+        layout();
+        if (first && !reduced.matches) await decoded();
+        if (!pending) await deal({ quick: !first });
+        first = false;
+      }
+    } finally { running = false; }
   }
 
-  shuffleButton?.addEventListener('click', () => { pending = { mode: 'gather' }; run(); });
-  pending = { mode: 'gather' };
+  shuffleButton?.addEventListener('click', () => { pending = { list: pending?.list || pool, mode: 'gather' }; run(); });
+  pending = { list: pool, mode: 'gather' };
   run();
   // scroll: the collage tips back into depth as you leave it
   if (!reduced.matches) {

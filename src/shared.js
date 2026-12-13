@@ -229,6 +229,14 @@ export function subtree(tree, id) {
   return out;
 }
 
+// A mixed pack keeps its original files; category views only show relevant motifs.
+export function motifInCategory(motif, ids, tree) {
+  const cat = tree.byId.get(motif.category);
+  if (!cat || !ids.has(cat.id)) return false;
+  return !cat.trail?.some(c => c.id === 'svg-scenes') ||
+    ![motif.title, motif.alt, ...(motif.tags || [])].some(v => /\bminecraft\b/i.test(v || ''));
+}
+
 export function newId(name, taken) {
   const base = slugify(name).slice(0, 24);
   let id = base;

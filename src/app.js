@@ -1,4 +1,4 @@
-import { resolveSettings, categoryTree, subtree } from './shared.js';
+import { resolveSettings, categoryTree, subtree, motifInCategory } from './shared.js';
 import { palette, paletteCss } from './palette.js';
 import { ASPECTS, FORMATS, targetSize, bestVariant, layout, outputFormat, isPassthrough, render, save, saveUrl, zip, originalPackZip } from './export.js';
 
@@ -33,7 +33,9 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const { gsap, Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger } = window;
 gsap.registerPlugin(Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger);
 gsap.defaults({ ease: 'expo.out', duration: 0.8 });
-if (reduced.matches) gsap.globalTimeline.timeScale(30);
+const syncMotion = () => gsap.globalTimeline.timeScale(reduced.matches ? 30 : 1);
+syncMotion();
+reduced.addEventListener('change', syncMotion);
 // background of each look, from the chosen colour theme (set in applySettings)
 let THEME_BG = (p => ({ dark: p.dark.bg, light: p.light.bg }))(palette({}));
 const themeBg = () => THEME_BG[document.documentElement.dataset.theme] || THEME_BG.dark;
@@ -104,6 +106,7 @@ async function load() {
   raw.motifs.forEach((m, i) => {
     m.no = i + 1;
     m.packInfo = packBySlug.get(m.pack);
+    m.category = m.packInfo?.category || '';
     m.primary = m.variants[0];
     m.wide = m.variants.find(landscape) || null;
     m.tall = m.variants.find(v => !landscape(v)) || null;
@@ -135,11 +138,10 @@ async function load() {
 }
 
 function filtered() {
-  const catPacks = route.type === 'home' && state.cat ? packsOfTab(state.cat) : null;
+  const tabScope = route.type === 'home' ? motifsOfTab(state.cat) : scope;
   const tokens = norm(state.q).split(/\s+/).filter(Boolean);
-  let out = scope.filter(m =>
+  let out = tabScope.filter(m =>
     (!state.pack || m.pack === state.pack) &&
-    (!catPacks || catPacks.has(m.pack)) &&
     (state.format === 'all' || (state.format === 'desktop' ? m.wide : m.tall)) &&
     (state.color === 'all' || m.variants.some(v => v.family === state.color)) &&
     tokens.every(t => m.searchText.includes(t)));
@@ -162,10 +164,12 @@ const shown = m => (state.format === 'mobile' ? m.tall : state.format === 'deskt
 // in no folder are gathered under "Normal".
 const LOOSE = 'normal';
 const rootOf = catId => catById(catId)?.trail?.[0]?.id || '';
-function packsOfTab(tab) {
-  return new Set(data.packs.filter(p => p.listed && (tab === LOOSE ? !rootOf(p.category) : rootOf(p.category) === tab)).map(p => p.slug));
-}
-const motifsOfTab = tab => { const set = tab ? packsOfTab(tab) : null; return set ? scope.filter(m => set.has(m.pack)) : scope; };
+const motifsOfTab = tab => {
+  if (!tab) return scope;
+  if (tab === LOOSE) return scope.filter(m => !rootOf(m.category));
+  const ids = new Set(subtree(data.tree, tab));
+  return scope.filter(m => motifInCategory(m, ids, data.tree));
+};
 function tabRows() {
   const rows = data.tree.roots.map(c => ({ id: c.id, name: c.name, count: motifsOfTab(c.id).length }));
   const loose = motifsOfTab(LOOSE).length;
@@ -183,6 +187,7 @@ function renderTabs() {
   }, h('span', { class: 'tab-n' }, c.name), h('sup', {}, String(c.count)))));
   document.fonts.ready.then(() => {
     moveSquiggle(false);
+    if (reduced.matches) return;
     const split = SplitText.create('#tabs .tab-n', { type: 'chars', mask: 'chars' });
     document.querySelectorAll('#tabs .tab').forEach(tab => {
       const chars = split.chars.filter(c => tab.contains(c));
@@ -214,11 +219,14 @@ function moveSquiggle(draw = true) {
     d += ` Q ${xm - (x1 - x0) / 4} ${k % 2 ? 11 : 2}, ${xm} 7 T ${x1} 7`;
   }
   sq.querySelector('path').setAttribute('d', d);
-  if (draw) {
-    gsap.to(sq, { x, width: w, duration: 0.7 });
-    gsap.fromTo(sq.querySelector('path'), { strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: 0.8, ease: 'power2.out', delay: 0.15 });
-    gsap.fromTo(active, { scale: 0.96 }, { scale: 1, duration: 0.7, ease: 'expo.out' });
-  } else gsap.set(sq, { x, width: w });
+  if (draw && !reduced.matches) {
+    gsap.to(sq, { x, width: w, duration: 0.30, ease: 'power2.out', overwrite: true });
+    gsap.fromTo(sq.querySelector('path'), { strokeDashoffset: 100 },
+      { strokeDashoffset: 0, duration: 0.34, ease: 'power2.out', overwrite: true });
+  } else {
+    gsap.killTweensOf(sq);
+    gsap.set(sq, { x, width: w });
+  }
   // Only scroll the tab row sideways. scrollIntoView() would also scroll the page
   // (on phones on every resize from the address bar) and, inside the admin
   // preview iframe, the admin page itself down to the preview.
@@ -319,17 +327,13 @@ function syncControls() {
   if (cat) heroZip.textContent = `Packs in ${cat.name} →`;
   const countEl = $('#count');
   const total = scope.length;
-  const from = { v: countEl._v ?? list.length };
-  countEl._v = list.length;
-  gsap.to(from, {
-    v: list.length, duration: 0.6, ease: 'power2.out', snap: { v: 1 },
-    onUpdate: () => { countEl.innerHTML = list.length === total ? `${from.v} Motive` : `${from.v} <b>von ${total}</b>`; },
-  });
+  const label = list.length === total ? `${list.length} Motive` : `${list.length} von ${total}`;
+  if (countEl.textContent !== label) countEl.textContent = label;
 }
 
 // ---------------------------------------------------------------- contact sheet
-// Frames rise in batches when they scroll into view; the picture then
-// develops from a dark grey print to full colour once it has loaded.
+// Only animate newly visible frames. Display and keyboard access do not
+// depend on an observer firing or the image decoding.
 let batch = [], batchQueued = false;
 const io = new IntersectionObserver(entries => {
   for (const e of entries) if (e.isIntersecting) { batch.push(e.target); io.unobserve(e.target); }
@@ -337,28 +341,16 @@ const io = new IntersectionObserver(entries => {
 }, { rootMargin: '0px 0px -6% 0px' });
 function flushBatch() {
   batchQueued = false;
-  const items = batch; batch = [];
+  const items = batch.filter(el => el.isConnected && !el._shown); batch = [];
+  if (!items.length) return;
   items.forEach(el => { el._shown = true; });
-  gsap.fromTo(items, { autoAlpha: 0, y: 46, rotation: () => gsap.utils.random(-2.5, 2.5) },
-    { autoAlpha: 1, y: 0, rotation: 0, duration: 1.1, stagger: 0.07, overwrite: 'auto' });
-  items.forEach((el, i) => develop(el, i * 0.07));
+  if (!reduced.matches) gsap.fromTo(items, { opacity: 0.3, y: 14 },
+    { opacity: 1, y: 0, duration: 0.36, stagger: { amount: 0.12 }, overwrite: 'auto', clearProps: 'opacity,transform' });
 }
-function develop(el, delay = 0) {
-  const img = el.querySelector('img');
-  if (!el._shown || !img._loaded || img._developed) return;
-  img._developed = true;
-  gsap.fromTo(img, { autoAlpha: 0, scale: 1.14, filter: 'grayscale(1) brightness(0.3) contrast(1.4)' },
-    { autoAlpha: 1, scale: 1, filter: 'grayscale(0) brightness(1) contrast(1)', duration: 1.7, ease: 'power3.out', delay, clearProps: 'filter' });
-}
-
 function frameFor(m) {
   let el = els.get(m.slug);
   if (!el) {
-    const img = h('img', { alt: m.alt, loading: 'lazy', decoding: 'sync', draggable: 'false' });
-    const loaded = () => { img._loaded = true; develop(el); };
-    img.addEventListener('load', loaded);
-    img.addEventListener('error', loaded);
-    gsap.set(img, { autoAlpha: 0 });
+    const img = h('img', { alt: m.alt, loading: 'lazy', decoding: 'async', draggable: 'false' });
     el = h('a', { class: 'frame', href: `${location.pathname}#${m.slug}`, 'data-slug': m.slug },
       h('div', { class: 'frame-img' }, img),
       h('div', { class: 'cap' },
@@ -370,18 +362,17 @@ function frameFor(m) {
       e.preventDefault();
       openViewer(m.slug, el);
     });
-    gsap.set(el, { autoAlpha: 0 });
     // the print slides under the cursor like a loupe over a contact sheet
     const ix = gsap.quickTo(img, 'xPercent', { duration: 0.9, ease: 'power3' });
     const iy = gsap.quickTo(img, 'yPercent', { duration: 0.9, ease: 'power3' });
-    el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && S.gallery.hover === 'loupe') gsap.to(img, { scale: 1.12, duration: 1, overwrite: 'auto' }); });
+    el.addEventListener('pointerenter', e => { if (!reduced.matches && e.pointerType === 'mouse' && S.gallery.hover === 'loupe') gsap.to(img, { scale: 1.12, duration: 1, overwrite: 'auto' }); });
     el.addEventListener('pointermove', e => {
-      if (e.pointerType !== 'mouse' || S.gallery.hover !== 'loupe') return;
+      if (reduced.matches || e.pointerType !== 'mouse' || S.gallery.hover !== 'loupe') return;
       const r = el.getBoundingClientRect();
       ix(((e.clientX - r.left) / r.width - 0.5) * -8);
       iy(((e.clientY - r.top) / r.height - 0.5) * -8);
     });
-    el.addEventListener('pointerleave', () => { gsap.to(img, { scale: 1, duration: 1.1, overwrite: 'auto' }); ix(0); iy(0); });
+    el.addEventListener('pointerleave', e => { if (!reduced.matches && e.pointerType === 'mouse' && S.gallery.hover === 'loupe') { gsap.to(img, { scale: 1, duration: 0.35, overwrite: 'auto' }); ix(0); iy(0); } });
     els.set(m.slug, el);
     io.observe(el);
   }
@@ -390,10 +381,8 @@ function frameFor(m) {
   el.classList.toggle('tall', v.width < v.height);
   el.style.setProperty('--c', v.average);
   const img = el.querySelector('img');
-  if (img.getAttribute('src') !== v.thumb) {
-    if (img.getAttribute('src')) { img._developed = false; img._loaded = false; }
-    img.src = v.thumb;
-  }
+  if (img.getAttribute('src') !== v.thumb) img.src = v.thumb;
+  el.href = location.pathname + location.search + '#' + m.slug;
   el.querySelector('.cap-r').textContent = dims(v.width, v.height);
   return el;
 }
@@ -418,22 +407,16 @@ function update({ animate = true } = {}) {
     const gap = sheet.getBoundingClientRect().top - $('#controls').getBoundingClientRect().bottom;
     if (gap < -1) window.scrollTo({ top: scrollY + gap, behavior: 'instant' });
   }
-  const before = [...sheet.children].filter(el => el._shown);
-  const flip = animate && before.length && list.length <= 160 && !reduced.matches;
-  const state = flip ? Flip.getState(before) : null;
-  if (state) sheet.style.minHeight = `${sheet.offsetHeight}px`;
+  // Finish any interrupted layout transition before measuring the next layout.
+  Flip.killFlipsOf(sheet.querySelectorAll('.frame'));
+  const before = [...sheet.querySelectorAll('.frame')].filter(isInView);
+  const flipState = animate && before.length && list.length <= 160 && !reduced.matches ? Flip.getState(before) : null;
   renderSheet(); syncControls();
-  if (!state) return;
-  Flip.from(state, {
-    targets: [...sheet.children].filter(el => el.classList.contains('frame') && (el._shown || isInView(el))),
-    duration: 0.8, ease: 'power3.inOut', absolute: true, scale: false, stagger: 0.012, nested: true,
-    onComplete: () => { sheet.style.minHeight = ''; ScrollTrigger.refresh(); },
-    onEnter: els => {
-      els.forEach(el => { el._shown = true; io.unobserve(el); develop(el, 0.2); });
-      return gsap.fromTo(els, { autoAlpha: 0, scale: 0.94, y: 18 }, { autoAlpha: 1, scale: 1, y: 0, duration: 0.9, ease: 'expo.out', delay: 0.15, stagger: 0.03 });
-    },
+  if (flipState) Flip.from(flipState, {
+    targets: [...sheet.querySelectorAll('.frame')].filter(isInView),
+    duration: 0.32, ease: 'power2.out', absolute: true, scale: false,
   });
-  if (!list.length) gsap.from('#empty > *', { autoAlpha: 0, y: 24, stagger: 0.08 });
+  ScrollTrigger.refresh();
 }
 function isInView(el) {
   const r = el.getBoundingClientRect();
@@ -523,7 +506,8 @@ function optionsPanel({ motif, variant, pack, onChange, onGo, onPack }) {
         h('button', { type: 'button', class: 'link-btn', style: { alignSelf: 'flex-start' }, onclick: () => onPack(p) },
           `${p.count} Motive · Optionen`)));
     }
-    root.replaceChildren(...parts);
+    root._folderObserver?.disconnect();
+  root.replaceChildren(...parts);
   };
   draw();
   root.redraw = draw;
@@ -548,24 +532,33 @@ async function runBusy(button, hint, job) {
 // ---------------------------------------------------------------- viewer
 const viewer = $('#viewer');
 const vImg = $('#v-img');
-const view = { motif: null, variant: null, from: null, pushed: false, panel: null };
+const view = { motif: null, variant: null, pushed: false, closing: false, panel: null, focus: null };
+let viewerMotion;
+const hashSlug = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ''; } };
 
-function viewList() { return list.length && list.some(m => m.slug === view.motif?.slug) ? list : scope.includes(view.motif) ? scope : data.motifs.filter(m => m.pack === view.motif?.pack); }
+function viewList() {
+  if (list.includes(view.motif)) return list;
+  return route.type === 'home' ? motifsOfTab(state.cat) : scope;
+}
 
 function openViewer(slug, fromEl, { push = true } = {}) {
-  const m = data.motifs.find(x => x.slug === slug);
+  if (view.closing) return;
+  const available = route.type === 'home' ? motifsOfTab(state.cat) : scope;
+  const m = available.find(x => x.slug === slug);
   if (!m) return;
   const show = () => {
     showMotif(m, shown(m));
     if (!viewer.open) viewer.showModal();
     document.documentElement.style.overflow = 'hidden';
   };
-  if (push) { history.pushState({ viewer: true }, '', location.pathname + location.search + '#' + slug); view.pushed = true; }
+  if (push) history.pushState({ viewer: true }, '', location.pathname + location.search + '#' + slug);
+  view.pushed = Boolean(history.state?.viewer);
   const thumb = fromEl?.querySelector('img');
   const wasOpen = viewer.open;
+  if (!wasOpen) view.focus = fromEl || document.activeElement;
   if (thumb && !wasOpen) vImg.src = thumb.currentSrc || thumb.src;
   show();
-  if (!wasOpen) animateIn(thumb, m);
+  if (!wasOpen && !reduced.matches) animateIn(thumb);
 }
 
 // Where the picture will sit inside the stage (object-fit: contain).
@@ -583,19 +576,22 @@ function flipVars(from, to) {
   };
 }
 
-function animateIn(thumb, m) {
+function animateIn(thumb) {
   const to = stageRect(view.variant);
   const from = thumb?.getBoundingClientRect();
-  const tl = gsap.timeline();
+  viewerMotion?.kill();
+  const tl = viewerMotion = gsap.timeline();
   tl.fromTo(viewer, { backgroundColor: transparent(themeBg()) }, { backgroundColor: themeBg(), duration: 0.55, ease: 'power2.out', clearProps: 'backgroundColor' }, 0);
-  if (from && from.width) tl.from(vImg, { ...flipVars(from, to), duration: 1, ease: 'expo.out', clearProps: 'transform' }, 0);
-  else tl.from(vImg, { autoAlpha: 0, scale: 0.92, duration: 0.8, clearProps: 'transform' }, 0);
-  tl.from('#panel', { xPercent: 14, autoAlpha: 0, duration: 0.9 }, 0.08);
-  tl.from(['#prev', '#next'], { autoAlpha: 0, x: i => (i ? 20 : -20), duration: 0.7 }, 0.3);
+  if (from?.width && to.width && to.height) tl.from(vImg, { ...flipVars(from, to), duration: 0.42, ease: 'power3.out', clearProps: 'transform' }, 0);
+  else tl.from(vImg, { autoAlpha: 0, scale: 0.92, duration: 0.35, clearProps: 'transform' }, 0);
+  tl.from('#panel', { xPercent: 8, autoAlpha: 0, duration: 0.35 }, 0.08);
+  tl.from(['#prev', '#next'], { autoAlpha: 0, x: i => (i ? 10 : -10), duration: 0.28 }, 0.08);
 }
 
 function showMotif(m, variant, dir = 0) {
   const same = view.motif === m;
+  const title = $('#v-title');
+  gsap.killTweensOf([...(title._split?.chars || []), '#v-index', '#v-pack', ...$('#v-specs').children, ...($('#v-options .opts')?.children || [])]);
   view.motif = m;
   view.variant = variant || (same ? view.variant : shown(m));
   if (!same) { opts.focus = { x: 0.5, y: 0.5 }; opts.zoom = 1; }
@@ -603,8 +599,8 @@ function showMotif(m, variant, dir = 0) {
   const all = viewList();
   const i = all.indexOf(m);
   $('#v-index').textContent = `${i + 1} von ${all.length}`;
-  const title = $('#v-title');
   title._split?.revert();
+  title._split = null;
   title.textContent = m.title;
   const packBtn = $('#v-pack');
   packBtn.textContent = m.packInfo.name;
@@ -633,11 +629,11 @@ function showMotif(m, variant, dir = 0) {
   $('#v-options').replaceChildren(view.panel);
   setImage(v, dir);
   $('#prev').hidden = $('#next').hidden = all.length < 2;
-  if (!same) {
+  if (!same && !reduced.matches) {
     title._split = SplitText.create(title, { type: 'words,chars', mask: 'words' });
-    gsap.from(title._split.chars, { yPercent: 110, rotation: 10, duration: 0.8, stagger: 0.02, delay: 0.15 });
+    gsap.from(title._split.chars, { yPercent: 110, rotation: 10, duration: 0.30, stagger: { amount: 0.13 } });
     gsap.from(['#v-index', '#v-pack', ...$('#v-specs').children, ...$('#v-options .opts').children], {
-      autoAlpha: 0, y: 14, duration: 0.6, stagger: 0.022, delay: 0.2, ease: 'power3.out',
+      opacity: 0, y: 6, duration: 0.25, stagger: { amount: 0.10 }, clearProps: 'opacity,transform', ease: 'power3.out',
     });
   }
   // warm up neighbours
@@ -648,33 +644,30 @@ let imgToken = 0;
 function setImage(v, dir) {
   const token = ++imgToken;
   $('#crop').hidden = true; $('#crop-box')._hidden = true;
-  const swap = () => {
-    if (token !== imgToken) return;
+  if (dir) {
+    viewerMotion?.progress(1);
+    gsap.killTweensOf(vImg);
+    gsap.set(vImg, { clearProps: 'opacity,visibility,transform,filter' });
+  }
+  const paint = src => {
+    if (token !== imgToken || view.closing) return;
     vImg.alt = view.motif.alt;
-    const full = new Image(); full.src = v.preview;
-    let blurred = false;
-    if (!full.complete || dir) {
-      const low = new Image(); low.src = v.thumb;
-      low.decode().then(() => {
-        if (token !== imgToken || full.complete && !dir) return;
-        if (!full.complete) { vImg.src = v.thumb; blurred = true; gsap.set(vImg, { filter: 'blur(14px)' }); }
-      }, () => {});
-    }
-    if (dir) {
-      gsap.fromTo(vImg, { x: dir * 90, autoAlpha: 0, rotation: dir * 2 }, { x: 0, autoAlpha: 1, rotation: 0, duration: 0.8, clearProps: 'transform' });
-    }
-    full.decode().then(() => {
-      if (token !== imgToken) return;
-      vImg.src = v.preview;
-      if (blurred) gsap.to(vImg, { filter: 'blur(0px)', duration: 0.6, ease: 'power2.out', clearProps: 'filter' });
-      requestAnimationFrame(placeCrop);
-    }, () => gsap.set(vImg, { clearProps: 'filter' }));
+    vImg.src = src;
+    requestAnimationFrame(placeCrop);
   };
-  if (dir) gsap.to(vImg, { x: -dir * 90, autoAlpha: 0, rotation: -dir * 2, duration: 0.24, ease: 'power2.in', onComplete: swap, overwrite: true });
-  else swap();
+  if (!dir || !vImg.getAttribute('src')) paint(v.thumb);
+  const full = new Image();
+  full.src = v.preview;
+  full.decode().then(() => {
+    if (token !== imgToken || view.closing) return;
+    paint(v.preview);
+    if (dir && !reduced.matches) gsap.fromTo(vImg, { x: dir * 16, opacity: 0.45 },
+      { x: 0, opacity: 1, duration: 0.27, ease: 'power2.out', clearProps: 'opacity,transform', overwrite: true });
+  }, () => paint(v.thumb));
 }
 
 function step(dir) {
+  if (!viewer.open || view.closing) return;
   const all = viewList();
   if (all.length < 2) return;
   const i = all.indexOf(view.motif);
@@ -684,20 +677,35 @@ function step(dir) {
 }
 
 function closeViewer({ fromHistory = false } = {}) {
-  if (!viewer.open) return;
+  if (!viewer.open || view.closing) return;
+  view.closing = true;
+  ++imgToken;
+  viewerMotion?.progress(1);
+  gsap.killTweensOf(vImg);
+  gsap.set(vImg, { clearProps: 'opacity,visibility,transform,filter' });
   const pushed = view.pushed;
   view.pushed = false;
   const target = els.get(view.motif?.slug)?.querySelector('.frame-img img');
-  const done = () => { viewer.close(); document.documentElement.style.overflow = ''; gsap.set([vImg, '#panel', viewer], { clearProps: 'all' }); };
+  const done = () => {
+    viewer.close();
+    document.documentElement.style.overflow = '';
+    gsap.set([vImg, '#panel', '#prev', '#next', viewer], { clearProps: 'all' });
+    view.closing = false;
+    view.focus?.focus({ preventScroll: true });
+  };
   const tr = target?.getBoundingClientRect();
   const visibleTarget = tr && tr.width && tr.bottom > 0 && tr.top < innerHeight;
   $('#crop').hidden = true; $('#crop-box')._hidden = true;
-  const tl = gsap.timeline({ onComplete: done });
-  tl.to('#panel', { xPercent: 12, autoAlpha: 0, duration: 0.35, ease: 'power2.in' }, 0);
-  tl.to(['#prev', '#next'], { autoAlpha: 0, duration: 0.2 }, 0);
-  if (visibleTarget) tl.to(vImg, { ...flipVars(tr, vImg.getBoundingClientRect()), duration: 0.6, ease: 'expo.inOut' }, 0);
-  else tl.to(vImg, { autoAlpha: 0, scale: 0.92, duration: 0.35, ease: 'power2.in' }, 0);
-  tl.to(viewer, { backgroundColor: transparent(themeBg()), duration: 0.45, ease: 'power2.in' }, visibleTarget ? 0.2 : 0.05);
+  if (reduced.matches) done();
+  else {
+    const tl = gsap.timeline({ onComplete: done });
+    tl.to('#panel', { xPercent: 8, autoAlpha: 0, duration: 0.22, ease: 'power2.in' }, 0);
+    tl.to(['#prev', '#next'], { autoAlpha: 0, duration: 0.18 }, 0);
+    const rect = vImg.getBoundingClientRect();
+    if (visibleTarget && rect.width && rect.height) tl.to(vImg, { ...flipVars(tr, rect), duration: 0.30, ease: 'power2.inOut' }, 0);
+    else tl.to(vImg, { autoAlpha: 0, scale: 0.96, duration: 0.24, ease: 'power2.in' }, 0);
+    tl.to(viewer, { backgroundColor: transparent(themeBg()), duration: 0.26, ease: 'power2.in' }, 0);
+  }
   if (!fromHistory) {
     if (pushed) history.back();
     else history.replaceState(history.state, '', location.pathname + location.search);
@@ -709,11 +717,10 @@ $('#close').addEventListener('click', () => closeViewer());
 $('#prev').addEventListener('click', () => step(-1));
 $('#next').addEventListener('click', () => step(1));
 addEventListener('popstate', () => {
-  const slug = decodeURIComponent(location.hash.slice(1));
+  const slug = hashSlug();
   if (!slug && viewer.open) closeViewer({ fromHistory: true });
   else if (slug && data.motifs.some(m => m.slug === slug)) {
-    if (viewer.open) showMotif(data.motifs.find(m => m.slug === slug));
-    else openViewer(slug, els.get(slug), { push: false });
+    openViewer(slug, els.get(slug), { push: false });
   }
 });
 
@@ -733,6 +740,7 @@ document.addEventListener('keydown', e => {
   let sx = 0, sy = 0, id = null;
   const stage = $('#stage');
   stage.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && !cropActive()) { sx = e.clientX; sy = e.clientY; id = e.pointerId; } });
+  stage.addEventListener('pointercancel', e => { if (e.pointerId === id) id = null; });
   stage.addEventListener('pointerup', e => {
     if (e.pointerId !== id) return;
     id = null;
@@ -990,11 +998,25 @@ function parseRoute() {
 
 const packsIn = catId => data.packs.filter(p => p.listed && p.category === catId);
 const catById = id => data.tree.byId.get(id);
+function categoryPacks(packs, motifs) {
+  const byPack = new Map();
+  for (const m of motifs) {
+    if (!byPack.has(m.pack)) byPack.set(m.pack, []);
+    byPack.get(m.pack).push(m);
+  }
+  return packs.flatMap(p => {
+    const own = byPack.get(p.slug);
+    if (!own?.length) return [];
+    const cover = own.includes(p.coverMotif) ? p.coverMotif : own.find(m => m.wide) || own[0];
+    return [{ ...p, count: own.length, cover: cover.wide || cover.primary,
+      thumbs: [cover, ...own.filter(m => m !== cover)].slice(0, 6).map(m => m.wide || m.primary) }];
+  });
+}
 
 function renderHomeBrowse() {
   const motifs = motifsOfTab(state.cat);
-  const tabsPacks = state.cat ? packsOfTab(state.cat) : null;
-  const listed = data.packs.filter(p => p.listed && (!tabsPacks || tabsPacks.has(p.slug)));
+  const available = new Set(motifs.map(m => m.pack));
+  const listed = data.packs.filter(p => p.listed && available.has(p.slug));
   const totalFiles = motifs.reduce((n, m) => n + m.variants.length, 0);
   $('#stats').innerHTML = `<span class="st-x">${listed.length} Packs · </span>${motifs.length} Motive<span class="st-x"> · ${totalFiles} Dateien</span>`;
   if (!S.home.showFolders) return;
@@ -1004,8 +1026,8 @@ function renderHomeBrowse() {
     return;
   }
   const cat = catById(state.cat);
-  const cards = packsIn(cat?.id || '').filter(p => p !== featured);
-  renderFolders($('#browse'), cat?.children || [], cards, featured);
+  const cards = categoryPacks(packsIn(cat?.id || ''), motifs).filter(p => p.slug !== featured?.slug);
+  renderFolders($('#browse'), cat?.children || [], cards, categoryPacks(featured ? [featured] : [], motifs)[0]);
 }
 
 function setupRoute() {
@@ -1029,13 +1051,13 @@ function setupRoute() {
     if (!cat) return notFound('Ordner nicht gefunden');
     hero.hidden = true;
     const ids = new Set(subtree(data.tree, cat.id));
-    scope = data.motifs.filter(m => m.packInfo?.listed && ids.has(m.packInfo.category));
+    scope = data.motifs.filter(m => m.packInfo?.listed && motifInCategory(m, ids, data.tree));
     $('#sheet').dataset.layout = S.gallery.layout;
     $('#sheet').dataset.captions = S.gallery.captions;
     if (cat.accent) document.documentElement.style.setProperty('--accent-custom', cat.accent);
     document.title = `${cat.name} · ${S.seo.title}`;
     renderCatHead(cat);
-    renderFolders($('#browse'), cat.children, packsIn(cat.id), null);
+    renderFolders($('#browse'), cat.children, categoryPacks(packsIn(cat.id), scope), null);
     return true;
   }
   if (route.type === 'missing') return notFound('Seite nicht gefunden');
@@ -1154,12 +1176,18 @@ function renderFolders(root, cats, packs, featured) {
         h('span', { class: 'feature-sub num' }, `${featured.count} Motive${featured.credits[0] ? ' · von ' + featured.credits[0].name : ''}`))));
   }
   if (cards.length) parts.push(h('div', { class: `folders fs-${S.folders.style}` }, cards));
+  root._folderObserver?.disconnect();
   root.replaceChildren(...parts);
   root.hidden = !parts.length;
-  if (!reduced.matches && cards.length) {
-    const items = root.querySelectorAll('.fc, .feature');
-    gsap.set(items, { autoAlpha: 0, y: 40 });
-    ScrollTrigger.batch(items, { start: 'top 92%', once: true, onEnter: b => gsap.to(b, { autoAlpha: 1, y: 0, stagger: 0.07, duration: 1 }) });
+  if (!reduced.matches && parts.length) {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) {
+        observer.unobserve(entry.target);
+        gsap.from(entry.target, { opacity: 0.45, y: 10, duration: 0.30, clearProps: 'opacity,transform' });
+      }
+    });
+    root._folderObserver = observer;
+    root.querySelectorAll('.fc, .feature').forEach(el => observer.observe(el));
   }
 }
 
@@ -1197,7 +1225,7 @@ if (ok) {
   }
 
   if (route.type === 'home' && S.intro.style !== 'none') startIntro();
-  const initial = decodeURIComponent(location.hash.slice(1));
+  const initial = hashSlug();
   if (initial && data.motifs.some(m => m.slug === initial)) openViewer(initial, null, { push: false });
 }
 

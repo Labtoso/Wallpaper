@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { scan } from './catalog.mjs';
 import { writeZip } from './zip.mjs';
-import { CONTENT_FILE, normalizeContent, resolveSettings, categoryTree, subtree, slugify } from '../src/shared.js';
+import { CONTENT_FILE, normalizeContent, resolveSettings, categoryTree, subtree, slugify, motifInCategory } from '../src/shared.js';
 import { renderPages } from './pages.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -177,14 +177,19 @@ export async function build({ out = path.join(root, 'dist'), log = console.log, 
     });
   }
   packOut.sort((a, b) => a.order - b.order);
+  const packCategory = new Map(packOut.map(p => [p.slug, p.category]));
+  for (const m of motifs) m.category = packCategory.get(m.pack) || '';
   const categories = [...tree.byId.values()].filter(c => c.path).map(c => {
     const ids = new Set(subtree(tree, c.id));
-    const inside = packOut.filter(p => ids.has(p.category) && !p.hidden);
+    const listed = new Set(packOut.filter(p => !p.hidden).map(p => p.slug));
+    const matches = motifs.filter(m => listed.has(m.pack) && motifInCategory(m, ids, tree));
+    const matchingSlugs = new Set(matches.map(m => m.slug));
+    const inside = new Set(matches.map(m => m.pack));
     return {
       id: c.id, name: c.name, slug: c.slug || slugify(c.name), parent: tree.byId.has(c.parent) ? c.parent : '', path: c.path,
       trail: c.trail, description: c.description || '', order: c.order ?? 0, accent: c.accent || '',
-      count: inside.reduce((n, p) => n + p.count, 0), packs: inside.length,
-      covers: [...new Set(inside.flatMap(p => [p.cover, ...motifs.filter(m => m.pack === p.slug).map(m => m.slug)]))].filter(Boolean).slice(0, 4),
+      count: matches.length, packs: inside.size,
+      covers: [...new Set([...packOut.map(p => p.cover).filter(slug => matchingSlugs.has(slug)), ...matchingSlugs])].slice(0, 4),
     };
   });
 
