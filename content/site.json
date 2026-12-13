@@ -60,6 +60,15 @@
       "unlisted": false,
       "added": "2026-12-11",
       "credits": []
+    },
+    "Rivo": {
+      "category": "svg-scenes",
+      "unlisted": false,
+      "tags": [
+        "AI"
+      ],
+      "added": "2026-12-13",
+      "cover": "Mountains_Orange.jpeg"
     }
   }
 }
