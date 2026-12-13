@@ -202,6 +202,11 @@ img { display: block; max-width: 100%; }
 #sheet, #empty { overflow-anchor: none; }
 .frame-img img[data-variant-pending] { visibility: hidden; }
 
+.format-leaving {
+  position: fixed; inset: 0; z-index: 4; pointer-events: none;
+  clip-path: inset(var(--top, 0px) 0 0 0);
+}
+
 /* ---------- Sheet ---------- */
 .sheet { display: flex; flex-wrap: wrap; gap: calc(var(--gap) * 3) var(--gap); padding: clamp(22px, 3vw, 44px) var(--pad) 80px; }
 .sheet::after { content: ''; flex: 1e4 1 0; }

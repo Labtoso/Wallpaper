@@ -51,6 +51,13 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
       await format('mobile').click();
       assert.equal(await format('mobile').getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('#sheet .frame:not(.tall)').count(), 0);
+      assert.equal(await page.locator('#sheet .frame[style*="position: absolute"]').count(), 0);
+      // The browser must visibly animate entering/leaving cards, except when
+      // the OS is configured for reduced motion.
+      if (reducedMotion === 'reduce') assert.equal(await page.locator('.format-leaving').count(), 0);
+      else assert.ok(await page.evaluate(() => !!document.querySelector('.format-leaving') ||
+        [...document.querySelectorAll('#sheet .frame')].some(card => card.style.transform)),
+      'format filter changed without a visible card transition');
       assert.equal(await dual.locator('.cap-r').textContent(), '900×1600');
       assert.ok(await dual.locator('img').evaluate(img =>
         img.hasAttribute('data-variant-pending') || (img.complete && !!img.naturalWidth && img.currentSrc.includes('portrait'))
@@ -68,6 +75,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
       });
       assert.equal(await page.locator('#sheet .frame.tall').count(), 0);
       assert.equal(new URL(page.url()).searchParams.get('format'), 'desktop');
+      await page.locator('.format-leaving').waitFor({ state: 'detached' });
       await format('mobile').click();
       await page.waitForFunction(() => {
         const a = document.querySelector('[data-slug="fixture-dual-format"]');

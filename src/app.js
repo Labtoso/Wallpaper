@@ -415,23 +415,23 @@ function renderSheet() {
   $('#empty').hidden = list.length > 0;
 }
 
-let renderedFormat, formatTween;
+let renderedFormat, formatMotion;
 function update({ animate = true } = {}) {
   const formatChange = route.type === 'home' && renderedFormat !== undefined && renderedFormat !== state.format;
   renderedFormat = state.format;
-  formatTween?.progress(1);
-  formatTween = null;
   list = filtered();
   writeUrl();
   const sheet = $('#sheet');
-  // Filtering from further down the gallery: start the new results at the top
-  // of the gallery, otherwise a shorter list leaves the page at the footer.
+  // Finish a different filter's layout tween before the format pass. Capture
+  // an interrupted format animation at its current visual positions.
+  Flip.killFlipsOf(sheet.querySelectorAll('.frame'));
+  const previous = formatChange && animate && !reduced.matches ? formatPositions(sheet) : null;
+  formatMotion?.progress(1);
+  formatMotion = null;
   if (animate && !formatChange) {
     const gap = sheet.getBoundingClientRect().top - $('#controls').getBoundingClientRect().bottom;
     if (gap < -1) window.scrollTo({ top: scrollY + gap, behavior: 'instant' });
   }
-  // Finish any interrupted layout transition before measuring the next layout.
-  Flip.killFlipsOf(sheet.querySelectorAll('.frame'));
   const before = [...sheet.querySelectorAll('.frame')].filter(isInView);
   const flipState = animate && !formatChange && before.length && list.length <= 160 && !reduced.matches ? Flip.getState(before) : null;
   renderSheet(); syncControls();
@@ -439,31 +439,69 @@ function update({ animate = true } = {}) {
     targets: [...sheet.querySelectorAll('.frame')].filter(isInView),
     duration: 0.32, ease: 'power2.out', absolute: true, scale: false,
   });
-  if (formatChange) animateFormatChange(sheet, animate);
+  if (formatChange) animateFormatChange(sheet, previous);
   ScrollTrigger.refresh();
 }
-function animateFormatChange(sheet, animate) {
+function formatPositions(sheet) {
+  const kept = new Set(list.map(m => m.slug));
+  const top = $('#controls').getBoundingClientRect().bottom;
+  return new Map([...sheet.querySelectorAll('.frame')].flatMap(el => {
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom <= top || rect.top >= innerHeight || !rect.width) return [];
+    return [[el.dataset.slug, { rect, ghost: kept.has(el.dataset.slug) ? null : el.cloneNode(true) }]];
+  }));
+}
+function animateFormatChange(sheet, previous) {
   const toolbar = $('#controls').getBoundingClientRect();
   const results = list.length ? sheet : $('#empty');
   const bounds = results.getBoundingClientRect();
-  // Only recover the scroll position if the shorter result is entirely
-  // behind the sticky controls. Switching at the top never moves the page.
+  // Only recover the scroll position if the entire shorter list is already
+  // above the sticky toolbar. The animation never scrolls the first row away.
+  let recovered = false;
   if (bounds.bottom <= toolbar.bottom && bounds.top < toolbar.top) {
-    const top = scrollY + bounds.top - toolbar.bottom;
-    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+    window.scrollTo({ top: Math.max(0, scrollY + bounds.top - toolbar.bottom), behavior: 'instant' });
+    recovered = true;
   }
-  if (!animate || reduced.matches) return;
+  if (!previous) return;
+
+  // Animate only transforms/opacity: all real cards keep their final grid
+  // sizes and stay in flow. Disappearing cards use disposable inert copies.
+  let leaving;
+  const tl = formatMotion = gsap.timeline({ onComplete: () => leaving?.remove() });
+  if (!recovered) {
+    for (const { rect, ghost } of previous.values()) {
+      if (!ghost) continue;
+      if (!leaving) {
+        leaving = h('div', { class: 'format-leaving', 'aria-hidden': 'true', inert: true, '--top': `${Math.max(0, toolbar.bottom)}px` });
+        document.body.append(leaving);
+      }
+      const img = ghost.querySelector('img');
+      img.loading = 'eager';
+      Object.assign(ghost.style, { position: 'absolute', maxWidth: 'none', margin: 0,
+        left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`,
+        opacity: '1', transform: 'none' });
+      leaving.append(ghost);
+      tl.to(ghost, { opacity: 0, y: -14, scale: 0.975, duration: 0.25, ease: 'power2.in' }, 0);
+    }
+  }
+
   const items = list.length ? [...sheet.querySelectorAll('.frame')].filter(isInView) : [results].filter(isInView);
-  if (!items.length) return;
+  let index = 0;
   for (const el of items) {
     el._shown = true;
     io.unobserve(el);
+    const from = !recovered && previous.get(el.dataset.slug)?.rect;
+    const rect = el.getBoundingClientRect();
+    const x = from ? from.left - rect.left : 0;
+    const y = from ? from.top - rect.top : 22;
+    const nearby = Boolean(from) && Math.abs(x) < innerWidth * 0.55 && Math.abs(y) < innerHeight * 0.6;
+    tl.fromTo(el, { x: nearby ? x : 0, y: nearby ? y : 22, opacity: nearby ? 1 : 0.15 }, {
+      x: 0, y: 0, opacity: 1, duration: nearby ? 0.53 : 0.44, ease: 'power3.out',
+      overwrite: true, clearProps: 'opacity,transform',
+    }, nearby ? 0 : 0.07 + Math.min(index++ * 0.025, 0.15));
   }
-  formatTween = gsap.fromTo(items, { opacity: 0.62, y: 5 }, {
-    opacity: 1, y: 0, duration: 0.20, stagger: { amount: 0.045 },
-    ease: 'power2.out', overwrite: true, clearProps: 'opacity,transform',
-  });
 }
+
 function isInView(el) {
   const r = el.getBoundingClientRect();
   return r.bottom > 0 && r.top < innerHeight;
