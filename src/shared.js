@@ -82,7 +82,7 @@ export const SCHEMA = [
       ['depth', 'Tiefenflug', 'Bilder schweben aus der Tiefe auf dich zu'],
       ['none', 'Ohne', 'Direkt zu Ordnern und Bildern'],
     ] },
-    { key: 'intro.speed', type: 'range', label: 'Tempo der Animation', default: 1, min: 0.5, max: 2, step: 0.1, unit: '×' },
+    { key: 'intro.speed', type: 'range', label: 'Tempo der Startanimation', hint: 'Unter 1× läuft das Intro langsamer. Die Format-Filter bleiben direkt bedienbar.', default: 1, min: 0.5, max: 2, step: 0.1, unit: '×' },
     { key: 'intro.height', type: 'choice', label: 'Höhe des Startbereichs', default: 'full', options: [['full', 'Ganzer Bildschirm'], ['tall', 'Hoch (75 %)'], ['compact', 'Kompakt (55 %)']] },
     { key: 'home.tagline', type: 'text', label: 'Untertitel neben dem Logo', default: 'Wallpaper', max: 40 },
     { key: 'home.featured', type: 'pack', label: 'Hervorgehobenes Pack', default: '', hint: 'Erscheint als großes Banner über den Ordnern.' },

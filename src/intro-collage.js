@@ -93,20 +93,20 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     }
     const stacks = cards.map(stackVars);
     cards.forEach((c, i) => gsap.set(c.el, { ...stacks[i], autoAlpha: 0, zIndex: i + 1 }));
-    const tl = gsap.timeline({ onComplete: afterDeal });
+    const tl = gsap.timeline({ onComplete: afterDeal }).timeScale(quick ? 1 : speed);
     // 1. cards drop onto the stack, faster and faster
     counter.textContent = label(pool.length);
     tl.fromTo(cards.map(c => c.el), { autoAlpha: 0, yPercent: -8 }, {
-      autoAlpha: 1, yPercent: 0, duration: quick ? 0.18 : 0.24, ease: 'power2.out',
-      stagger: { amount: quick ? 0.12 : 0.24 },
+      autoAlpha: 1, yPercent: 0, duration: quick ? 0.18 : 0.40, ease: 'power2.out',
+      stagger: { amount: quick ? 0.12 : 0.50 },
     }, 0);
     const order = [...cards].reverse();
-    tl.add(() => cards.forEach(c => { c.el.style.zIndex = String(Math.round(c.depth * 100)); }), quick ? 0.10 : 0.20);
+    tl.add(() => cards.forEach(c => { c.el.style.zIndex = String(Math.round(c.depth * 100)); }), quick ? 0.10 : 0.50);
     tl.to(order.map(c => c.el), {
       x: 0, y: 0, scale: 1, rotation: i => order[i].rot,
-      duration: quick ? 0.36 : 0.64, ease: 'power3.out',
-      stagger: { amount: quick ? 0.14 : 0.26 },
-    }, quick ? 0.10 : 0.20);
+      duration: quick ? 0.36 : 1.16, ease: 'power3.out',
+      stagger: { amount: quick ? 0.14 : 0.38 },
+    }, quick ? 0.10 : 0.50);
     return tl.then();
   }
 

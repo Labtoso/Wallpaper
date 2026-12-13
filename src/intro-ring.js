@@ -137,7 +137,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   function unfold({ first }) {
     ready = false; front = -1;
     if (reduced.matches) { Object.assign(st, { open: 1, lift: 0, tilt: -6 }); finish(); return Promise.resolve(); }
-    const tl = gsap.timeline({ onComplete: finish });
+    const tl = gsap.timeline({ onComplete: finish }).timeScale(first ? speed : 1);
     gsap.set(st, { open: 0, tilt: first ? -40 : -20, lift: ch * 0.4 });
     gsap.set(cards.map(c => c.img), { clipPath: 'inset(50% 50% 50% 50%)' });
     tl.to(st, { open: 1, duration: first ? 2.2 : 1.5, ease: 'expo.inOut' }, 0)

@@ -108,7 +108,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
         build();
         if (!reduced.matches) {
           let k = -1;
-          await gsap.timeline()
+          await gsap.timeline().timeScale(speed)
             .to(st, { warp: 0, duration: 2.2, ease: 'power3.out' }, 0)
             .to({}, { duration: 1.2, onUpdate() { const v = Math.round(this.progress() * pool.length); if (v !== k) { k = v; counter.textContent = label(v); } } }, 0.2)
             .then();

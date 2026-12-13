@@ -77,7 +77,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   });
 
   function enter() {
-    const tl = gsap.timeline();
+    const tl = gsap.timeline().timeScale(speed);
     rows.forEach((r, i) => {
       tl.fromTo(r.row, { clipPath: i % 2 ? 'inset(0 0 0 100%)' : 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0%)', duration: 1.3, ease: 'expo.inOut' }, i * 0.12);
       tl.fromTo(r.track.querySelectorAll('img'), { scale: 1.25 }, { scale: 1, duration: 1.6, ease: 'expo.out' }, i * 0.12 + 0.3);

@@ -108,7 +108,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     const tiles = cols.flatMap(c => c.tiles);
     if (reduced.matches) { gsap.set(tiles.map(t => t.inner), { clipPath: 'none' }); return Promise.resolve(); }
     const max = Math.max(...tiles.map(distance));
-    const tl = gsap.timeline();
+    const tl = gsap.timeline().timeScale(speed);
     tiles.forEach(t => {
       const d = distance(t) / max;
       tl.fromTo(t.inner, { clipPath: 'inset(50% 50% 50% 50% round 2px)' }, { clipPath: 'inset(0% 0% 0% 0% round 2px)', duration: 0.9, ease: 'expo.out' }, 0.15 + d * 0.9)

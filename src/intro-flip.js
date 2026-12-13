@@ -86,7 +86,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
 
   function enter() {
     const max = Math.max(...tiles.map(t => t.c + t.r)) || 1;
-    const tl = gsap.timeline();
+    const tl = gsap.timeline().timeScale(speed);
     tl.fromTo(tiles.map(t => t.inner), { autoAlpha: 0, scale: 0.7, rotationX: -40 }, { autoAlpha: 1, scale: 1, rotationX: 0, duration: 1.1, ease: 'expo.out', stagger: i => (tiles[i].c + tiles[i].r) / max * 0.9 }, 0.1);
     let k = -1;
     tl.to({}, { duration: 1, onUpdate() { const v = Math.round(this.progress() * pool.length); if (v !== k) { k = v; counter.textContent = label(v); } } }, 0.2);

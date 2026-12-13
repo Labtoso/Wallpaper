@@ -143,7 +143,7 @@ function filtered() {
   let out = tabScope.filter(m =>
     (!state.pack || m.pack === state.pack) &&
     (state.format === 'all' || (state.format === 'desktop' ? m.wide : m.tall)) &&
-    (state.color === 'all' || m.variants.some(v => v.family === state.color)) &&
+    (state.color === 'all' || (state.format === 'all' ? m.variants.some(v => v.family === state.color) : shown(m).family === state.color)) &&
     tokens.every(t => m.searchText.includes(t)));
   const by = {
     name: (a, b) => a.title.localeCompare(b.title, 'de', { numeric: true }),
@@ -256,7 +256,9 @@ function renderControls() {
     $(id).addEventListener('click', e => {
       const b = e.target.closest('button[data-v]');
       if (!b) return;
-      state[key] = b.dataset.v === state[key] && key === 'color' ? 'all' : b.dataset.v;
+      const value = b.dataset.v === state[key] && key === 'color' ? 'all' : b.dataset.v;
+      if (value === state[key]) return;
+      state[key] = value;
       update();
       if (key === 'color' && colorsOpen) setTimeout(() => toggleColors(false), 220);
     });
@@ -381,10 +383,24 @@ function frameFor(m) {
   el.classList.toggle('tall', v.width < v.height);
   el.style.setProperty('--c', v.average);
   const img = el.querySelector('img');
-  if (img.getAttribute('src') !== v.thumb) img.src = v.thumb;
+  if (img.getAttribute('src') !== v.thumb) setThumbnail(img, v.thumb, img.hasAttribute('src'));
   el.href = location.pathname + location.search + '#' + m.slug;
   el.querySelector('.cap-r').textContent = dims(v.width, v.height);
   return el;
+}
+
+// Do not stretch the previous variant into a new aspect ratio while its
+// replacement loads. The tile background reserves the final geometry.
+function setThumbnail(img, src, switching) {
+  img.onload = img.onerror = null;
+  if (switching) img.dataset.variantPending = '';
+  img.onload = () => {
+    if (img.getAttribute('src') !== src || img.currentSrc !== img.src || !img.naturalWidth) return;
+    delete img.dataset.variantPending;
+  };
+  img.onerror = () => { if (!img.naturalWidth) img.dataset.variantPending = ''; };
+  img.src = src;
+  if (img.complete && img.naturalWidth && (!switching || img.currentSrc === img.src)) delete img.dataset.variantPending;
 }
 
 function renderSheet() {
@@ -393,30 +409,60 @@ function renderSheet() {
   // Portrait pictures start on a fresh row, so none of them shares a row with a landscape one.
   const cut = list.findIndex(m => !landscape(shown(m)));
   if (cut > 0) nodes.splice(cut, 0, h('i', { class: 'sheet-fill', 'aria-hidden': 'true' }), h('i', { class: 'sheet-break', 'aria-hidden': 'true' }));
-  sheet.replaceChildren(...nodes);
+  const current = [...sheet.children];
+  const same = current.length === nodes.length && nodes.every((el, i) => el === current[i] || (el.tagName === 'I' && current[i].className === el.className));
+  if (!same) sheet.replaceChildren(...nodes);
   $('#empty').hidden = list.length > 0;
 }
 
+let renderedFormat, formatTween;
 function update({ animate = true } = {}) {
+  const formatChange = route.type === 'home' && renderedFormat !== undefined && renderedFormat !== state.format;
+  renderedFormat = state.format;
+  formatTween?.progress(1);
+  formatTween = null;
   list = filtered();
   writeUrl();
   const sheet = $('#sheet');
   // Filtering from further down the gallery: start the new results at the top
   // of the gallery, otherwise a shorter list leaves the page at the footer.
-  if (animate) {
+  if (animate && !formatChange) {
     const gap = sheet.getBoundingClientRect().top - $('#controls').getBoundingClientRect().bottom;
     if (gap < -1) window.scrollTo({ top: scrollY + gap, behavior: 'instant' });
   }
   // Finish any interrupted layout transition before measuring the next layout.
   Flip.killFlipsOf(sheet.querySelectorAll('.frame'));
   const before = [...sheet.querySelectorAll('.frame')].filter(isInView);
-  const flipState = animate && before.length && list.length <= 160 && !reduced.matches ? Flip.getState(before) : null;
+  const flipState = animate && !formatChange && before.length && list.length <= 160 && !reduced.matches ? Flip.getState(before) : null;
   renderSheet(); syncControls();
   if (flipState) Flip.from(flipState, {
     targets: [...sheet.querySelectorAll('.frame')].filter(isInView),
     duration: 0.32, ease: 'power2.out', absolute: true, scale: false,
   });
+  if (formatChange) animateFormatChange(sheet, animate);
   ScrollTrigger.refresh();
+}
+function animateFormatChange(sheet, animate) {
+  const toolbar = $('#controls').getBoundingClientRect();
+  const results = list.length ? sheet : $('#empty');
+  const bounds = results.getBoundingClientRect();
+  // Only recover the scroll position if the shorter result is entirely
+  // behind the sticky controls. Switching at the top never moves the page.
+  if (bounds.bottom <= toolbar.bottom && bounds.top < toolbar.top) {
+    const top = scrollY + bounds.top - toolbar.bottom;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+  }
+  if (!animate || reduced.matches) return;
+  const items = list.length ? [...sheet.querySelectorAll('.frame')].filter(isInView) : [results].filter(isInView);
+  if (!items.length) return;
+  for (const el of items) {
+    el._shown = true;
+    io.unobserve(el);
+  }
+  formatTween = gsap.fromTo(items, { opacity: 0.62, y: 5 }, {
+    opacity: 1, y: 0, duration: 0.20, stagger: { amount: 0.045 },
+    ease: 'power2.out', overwrite: true, clearProps: 'opacity,transform',
+  });
 }
 function isInView(el) {
   const r = el.getBoundingClientRect();

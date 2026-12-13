@@ -63,7 +63,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     await next.img.decode().catch(() => {});
     const prev = current;
     current = next;
-    const tl = gsap.timeline();
+    const tl = gsap.timeline().timeScale(first ? speed : 1);
     if (reduced.matches) tl.set(next.el, { clipPath: 'none' });
     else {
       tl.fromTo(next.el, { clipPath: first ? 'inset(50% 50% 50% 50%)' : 'inset(0% 0% 0% 100%)' }, { clipPath: 'inset(0% 0% 0% 0%)', duration: first ? 1.6 : 1.4, ease: 'expo.inOut' }, 0);

@@ -18,12 +18,19 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
         const pack = manifest.packs.find(p => p.category === 'svg-scenes' && !p.hidden);
         assert.ok(pack, 'fixture needs a publicly listed SVG pack');
         const motif = manifest.motifs.find(m => m.pack === pack.slug);
+        const dual = { ...motif, slug: 'fixture-dual-format', title: 'Format test', alt: 'Format test',
+          variants: [motif.variants[0], { ...motif.variants[0], width: 900, height: 1600,
+            thumb: motif.variants[0].thumb + '?fixture=portrait' }] };
+        manifest.motifs.unshift(dual);
         const mixed = { ...motif, slug: 'fixture-minecraft-lighthouse', title: 'Minecraft Lighthouse', alt: 'Minecraft Lighthouse' };
         pack.cover = mixed.slug;
         pack.count++;
         manifest.motifs.unshift(mixed);
         await route.fulfill({ response, json: manifest });
       });
+      let releasePortrait;
+      const portraitAllowed = new Promise(resolve => { releasePortrait = resolve; });
+      await page.route(/fixture=portrait/, async route => { await portraitAllowed; await route.continue().catch(() => {}); });
       const filter = id => page.locator('#tabs .tab').filter({ has: page.locator('.tab-n', { hasText: id }) });
       await page.goto(origin);
       await page.locator('#sheet .frame').first().waitFor();
@@ -36,6 +43,38 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
       assert.equal(await svg.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('#sheet .frame').filter({ hasText: /minecraft/i }).count(), 0);
 
+      const format = key => page.locator(`#f-format button[data-v="${key}"]`);
+      const dual = page.locator('[data-slug="fixture-dual-format"]');
+      await format('desktop').scrollIntoViewIfNeeded();
+      await format('desktop').click();
+      const start = await page.evaluate(() => scrollY);
+      await format('mobile').click();
+      assert.equal(await format('mobile').getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('#sheet .frame:not(.tall)').count(), 0);
+      assert.equal(await dual.locator('.cap-r').textContent(), '900×1600');
+      assert.ok(await dual.locator('img').evaluate(img =>
+        img.hasAttribute('data-variant-pending') || (img.complete && !!img.naturalWidth && img.currentSrc.includes('portrait'))
+      ), 'previous landscape image must never be shown in the portrait frame');
+      assert.ok(Math.abs(await page.evaluate(() => scrollY) - start) < 3, 'format switch moved the page');
+      await format('all').click();
+      await format('mobile').click();
+      await format('desktop').click();
+      releasePortrait();
+      await page.waitForFunction(() => {
+        const a = document.querySelector('[data-slug="fixture-dual-format"]');
+        const image = a.querySelector('img');
+        return image.complete && image.naturalWidth && !image.currentSrc.includes('portrait') &&
+          !image.hasAttribute('data-variant-pending') && a.style.position !== 'absolute';
+      });
+      assert.equal(await page.locator('#sheet .frame.tall').count(), 0);
+      assert.equal(new URL(page.url()).searchParams.get('format'), 'desktop');
+      await format('mobile').click();
+      await page.waitForFunction(() => {
+        const a = document.querySelector('[data-slug="fixture-dual-format"]');
+        const image = a.querySelector('img');
+        return image.naturalWidth && image.currentSrc.includes('portrait') && !image.hasAttribute('data-variant-pending');
+      });
+      await format('all').click();
       const first = page.locator('#sheet .frame').first();
       await first.click();
       await page.locator('#viewer[open]').waitFor();
