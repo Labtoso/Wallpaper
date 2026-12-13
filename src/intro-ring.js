@@ -8,7 +8,7 @@ const maxCards = () => (innerWidth < 700 ? 9 : MAX);
 const AUTO = 7;            // degrees per second when idle
 const DRAG = 0.22;         // degrees per dragged pixel
 
-export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
+export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1, switchSpeed = 1 }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
 
   const ring = document.createElement('div');
@@ -134,10 +134,10 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   }, { passive: true });
 
   // ---------------------------------------------------------------- unfold / fold
-  function unfold({ first }) {
+  function unfold({ first, category }) {
     ready = false; front = -1;
     if (reduced.matches) { Object.assign(st, { open: 1, lift: 0, tilt: -6 }); finish(); return Promise.resolve(); }
-    const tl = gsap.timeline({ onComplete: finish }).timeScale(first ? speed : 1);
+    const tl = gsap.timeline({ onComplete: finish }).timeScale(first ? speed : category ? switchSpeed : 1);
     gsap.set(st, { open: 0, tilt: first ? -40 : -20, lift: ch * 0.4 });
     gsap.set(cards.map(c => c.img), { clipPath: 'inset(50% 50% 50% 50%)' });
     tl.to(st, { open: 1, duration: first ? 2.2 : 1.5, ease: 'expo.inOut' }, 0)
@@ -154,12 +154,12 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     gsap.to(cap, { autoAlpha: 1, duration: 0.4, overwrite: 'auto' });
     counter.textContent = `${pool.length} ${pool.length === 1 ? 'Motiv' : 'Motive'}`;
   }
-  function fold() {
+  function fold(category) {
     ready = false;
     hero.classList.remove('ready');
     gsap.to(cap, { autoAlpha: 0, duration: 0.25, overwrite: 'auto' });
     if (reduced.matches) return Promise.resolve();
-    return gsap.timeline()
+    return gsap.timeline().timeScale(category ? switchSpeed : 1)
       .to(st, { spin: 45, duration: 0.6, ease: 'power2.in' }, 0)
       .to(cards.map(c => c.img), { clipPath: 'inset(50% 50% 50% 50%)', duration: 0.55, ease: 'power3.in', stagger: { amount: 0.25, from: 'random' } }, 0.1)
       .to(st, { open: 0, tilt: -30, duration: 0.7, ease: 'power3.in' }, 0.15)
@@ -188,10 +188,10 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     while (pending) {
       const next = pending; pending = null;
       if (next.list) pool = next.list;
-      if (cards.length) await fold();
+      if (cards.length) await fold(Boolean(next.list));
       build(pick());
       measure();
-      await unfold({ first });
+      await unfold({ first, category: Boolean(next.list) });
       first = false;
     }
     running = false;

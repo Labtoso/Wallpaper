@@ -61,6 +61,16 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
     await frame.locator('#hero.ready').waitFor();
     const slow = await frame.locator('body').evaluate(() => window.measuredIntro);
     assert.ok(slow > first + 700, `preview ignored the tempo control: ${Math.round(first)}ms vs ${Math.round(slow)}ms`);
+    for (const [label, expected] of [['Panorama', 'panorama'], ['Filmstaffel', 'filmreveal']]) {
+      await page.getByRole('radio', { name: new RegExp('^' + label) }).click();
+      await frame.locator(`[data-intro="${expected}"] #hero.ready`).waitFor();
+      assert.ok(await frame.locator('#deck .card').count(), label + ' has no cards');
+    }
+    assert.ok(await page.getByRole('radio', { name: /^Collage/ }).isVisible(), 'old intro is missing');
+    const categorySpeed = page.locator('label.f').filter({ has: page.getByText('Tempo beim Kategorienwechsel', { exact: true }) });
+    await categorySpeed.getByRole('button', { name: 'weniger' }).click();
+    await page.getByRole('radio', { name: /^Kino/ }).click();
+    await frame.locator('html[data-gallery-transition="cinema"]').waitFor({ state: 'attached' });
     await frame.locator('#f-format button[data-v="desktop"]').click();
     assert.equal(await frame.locator('#f-format button[data-v="desktop"]').getAttribute('aria-pressed'), 'true');
     const motion = page.getByRole('checkbox', { name: 'Animierte Galerie-Übergänge' });
@@ -76,6 +86,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
     assert.ok(published);
     assert.equal(saved.settings.intro.speed, 0.5);
     assert.equal(saved.settings.gallery.motion, false);
+    assert.equal(saved.settings.gallery.transition, 'cinema');
+    assert.equal(saved.settings.intro.style, 'filmreveal');
+    assert.equal(saved.settings.intro.switchSpeed, 0.5);
     assert.deepEqual(errors, []);
     console.log(`Pass: start animation ${Math.round(first)}ms @ 1×, ${Math.round(slow)}ms @ 0.5×; mock publish saved 0.5×.`);
   } finally { await browser.close(); }

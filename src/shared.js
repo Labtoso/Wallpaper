@@ -76,6 +76,8 @@ export const SCHEMA = [
       ['wall', 'Raster-Wand', 'Spalten rücken im Takt weiter, Pack-Wechsel als Klapp-Welle'],
       ['ring', '3D-Karussell', 'Bilder drehen sich im Ring, werfen und aufklappen'],
       ['collage', 'Collage', 'Stapel wird zur schwebenden Collage ausgeteilt'],
+      ['panorama', 'Panorama', 'Die Bilder gleiten in einer breiten Welle von links ins Bild'],
+      ['filmreveal', 'Filmstaffel', 'Bilder entfalten sich aus der Mitte und federn weich ein'],
       ['marquee', 'Laufband', 'Bildreihen laufen endlos gegeneinander'],
       ['stage', 'Bühne', 'Ein Motiv groß mit Kamerafahrt, sanfte Überblendung'],
       ['flip', 'Kachel-Flip', 'Mosaik, dessen Kacheln nacheinander umklappen'],
@@ -83,6 +85,7 @@ export const SCHEMA = [
       ['none', 'Ohne', 'Direkt zu Ordnern und Bildern'],
     ] },
     { key: 'intro.speed', type: 'range', label: 'Tempo der Startanimation', hint: 'Unter 1× läuft das Intro langsamer. Die Format-Filter bleiben direkt bedienbar.', default: 1, min: 0.5, max: 2, step: 0.1, unit: '×' },
+    { key: 'intro.switchSpeed', type: 'range', label: 'Tempo beim Kategorienwechsel', hint: 'Regelt den Wechsel oben, etwa von Minecraft zu SVG Scenes.', default: 0.6, min: 0.4, max: 1.6, step: 0.1, unit: '×' },
     { key: 'intro.height', type: 'choice', label: 'Höhe des Startbereichs', default: 'full', options: [['full', 'Ganzer Bildschirm'], ['tall', 'Hoch (75 %)'], ['compact', 'Kompakt (55 %)']] },
     { key: 'home.tagline', type: 'text', label: 'Untertitel neben dem Logo', default: 'Wallpaper', max: 40 },
     { key: 'home.featured', type: 'pack', label: 'Hervorgehobenes Pack', default: '', hint: 'Erscheint als großes Banner über den Ordnern.' },
@@ -99,6 +102,11 @@ export const SCHEMA = [
   ] },
   { group: 'Galerie', icon: '▦', items: [
     { key: 'gallery.motion', type: 'toggle', label: 'Animierte Galerie-Übergänge', default: true },
+    { key: 'gallery.transition', type: 'choice', label: 'Stil der Galerie-Übergänge', default: 'wave', options: [
+      ['classic', 'Klassisch', 'Die bisherigen gleitenden Kartenbewegungen'],
+      ['wave', 'Welle', 'Karten gleiten gestaffelt ein, von links nach rechts'],
+      ['cinema', 'Kino', 'Gestaffelter Tiefeneffekt mit sanfter Entfaltung'],
+    ] },
     { key: 'gallery.layout', type: 'choice', label: 'Bilder anzeigen als', default: 'sheet', options: [
       ['sheet', 'Kontaktbogen', 'Echte Seitenverhältnisse in Reihen'],
       ['grid', 'Raster', 'Gleich große Kacheln'],

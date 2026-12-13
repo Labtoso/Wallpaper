@@ -6,7 +6,7 @@ const { gsap, ScrollTrigger } = window;
 const label = n => `${n} ${n === 1 ? 'Motiv' : 'Motive'}`;
 const pad = n => String(n).padStart(2, '0');
 
-export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
+export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1, switchSpeed = 1 }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
   const BEAT = 6 / speed;
 
@@ -53,7 +53,8 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     gsap.fromTo(thumbs.children, { autoAlpha: 0, y: 12 }, { autoAlpha: 1, y: 0, duration: 0.6, stagger: 0.04, ease: 'power3.out' });
   }
 
-  async function go(to, first = false) {
+  let queuedCategory = null;
+  async function go(to, first = false, category = false) {
     if (busy) return;
     busy = true;
     timer?.kill();
@@ -63,7 +64,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     await next.img.decode().catch(() => {});
     const prev = current;
     current = next;
-    const tl = gsap.timeline().timeScale(first ? speed : 1);
+    const tl = gsap.timeline().timeScale(first ? speed : category ? switchSpeed : 1);
     if (reduced.matches) tl.set(next.el, { clipPath: 'none' });
     else {
       tl.fromTo(next.el, { clipPath: first ? 'inset(50% 50% 50% 50%)' : 'inset(0% 0% 0% 100%)' }, { clipPath: 'inset(0% 0% 0% 0%)', duration: first ? 1.6 : 1.4, ease: 'expo.inOut' }, 0);
@@ -82,6 +83,11 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     if (prev) prev.el.remove();
     drawThumbs();
     busy = false;
+    if (queuedCategory) {
+      const next = queuedCategory; queuedCategory = null;
+      selectCategory(next);
+      return;
+    }
     if (!reduced.matches) {
       gsap.fromTo(line, { scaleX: 0 }, { scaleX: 1, duration: BEAT, ease: 'none', overwrite: true });
       timer = gsap.delayedCall(BEAT, () => (document.hidden || hero.getBoundingClientRect().bottom < 0 ? timer.restart(true) : go(i + 1)));
@@ -100,13 +106,16 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   shuffleButton?.addEventListener('click', () => { pool = gsap.utils.shuffle([...pool]); go(0); });
   counter.textContent = label(pool.length);
   go(0, true).then(() => hero.classList.add('ready'));
+  function selectCategory(list) {
+    pool = gsap.utils.shuffle([...list]);
+    counter.textContent = label(pool.length);
+    go(0, false, true);
+  }
   return {
     show(list) {
       if (!list.length) return;
-      pool = gsap.utils.shuffle([...list]);
-      counter.textContent = label(pool.length);
-      busy = false;
-      go(0);
+      if (busy) queuedCategory = list;
+      else selectCategory(list);
     },
   };
 }

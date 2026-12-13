@@ -6,7 +6,7 @@ const { gsap, ScrollTrigger } = window;
 const FAR = -3200, NEAR = 420;
 const label = n => `${n} ${n === 1 ? 'Motiv' : 'Motive'}`;
 
-export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
+export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1, switchSpeed = 1 }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
   const space = document.createElement('div');
   space.className = 'dp';
@@ -90,11 +90,11 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     if (c && ready) onOpen(c.m.slug, c.el);
   });
 
-  function warp() {
+  function warp(category) {
     queue = [];
     cards.filter(c => c.z < -1400).forEach(c => paint(c, next()));
     if (reduced.matches) { cards.forEach(c => paint(c, next())); return Promise.resolve(); }
-    return gsap.timeline().to(st, { warp: 7, duration: 0.45, ease: 'power2.in' }).to(st, { warp: 0, duration: 1.4, ease: 'power3.out' }).then();
+    return gsap.timeline().timeScale(category ? switchSpeed : 1).to(st, { warp: 7, duration: 0.45, ease: 'power2.in' }).to(st, { warp: 0, duration: 1.4, ease: 'power3.out' }).then();
   }
 
   let pending = { first: true }, running = false;
@@ -113,7 +113,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
             .to({}, { duration: 1.2, onUpdate() { const v = Math.round(this.progress() * pool.length); if (v !== k) { k = v; counter.textContent = label(v); } } }, 0.2)
             .then();
         }
-      } else await warp();
+      } else await warp(Boolean(job.list));
       ready = true;
       counter.textContent = label(pool.length);
       hero.classList.add('ready');

@@ -6,7 +6,7 @@ const { gsap, ScrollTrigger } = window;
 const BEAT = 2.4;                                         // seconds between steps
 const RATIOS = [1.25, 0.7, 1.05, 1.45, 0.8, 1.15, 0.62, 1.3];   // tile height / width per column
 
-export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
+export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1, switchSpeed = 1 }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
 
   const wall = document.createElement('div');
@@ -119,13 +119,13 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   }
 
   // wipe: every visible tile wipes up and out, the new motif wipes in from below, in a diagonal wave
-  function flap() {
+  function flap(category) {
     queue = [];
     const tiles = cols.flatMap(c => c.tiles);
     const vis = tiles.filter(onScreen), hidden = tiles.filter(t => !onScreen(t));
     hidden.forEach(t => paint(t, next()));
     if (reduced.matches) { vis.forEach(t => paint(t, next())); return Promise.resolve(); }
-    const tl = gsap.timeline();
+    const tl = gsap.timeline().timeScale(category ? switchSpeed : 1);
     const diag = t => (t.col.x / W) * 0.4 + (t.y / H) * 0.25;
     vis.forEach(t => {
       const m = next();
@@ -190,7 +190,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       if (nextJob.list) pool = nextJob.list;
       ready = false;
       if (!built) { built = true; layout(); await snapIn(); }
-      else await flap();
+      else await flap(Boolean(nextJob.list));
       ready = true;
       counter.textContent = `${pool.length} ${pool.length === 1 ? 'Motiv' : 'Motive'}`;
       hero.classList.add('ready');

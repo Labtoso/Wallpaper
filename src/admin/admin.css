@@ -421,3 +421,13 @@ select.in { cursor: pointer; }
   .pack-ai .actions { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 5; padding: 10px 0; background: var(--bg-2); }
   .ai-card input { width: 28px; height: 28px; }
 }
+
+.ill-panorama i { top: 24%; height: 52%; width: 29%; }
+.ill-panorama i:nth-child(1) { left: 36%; z-index: 1; }
+.ill-panorama i:nth-child(2) { left: 6%; transform: translateY(3px) rotate(-5deg); }
+.ill-panorama i:nth-child(3) { left: 66%; transform: translateY(-3px) rotate(5deg); }
+.ill-panorama i:nth-child(4) { display: none; }
+.ill-filmreveal i:nth-child(1) { left: 29%; top: 16%; width: 42%; height: 68%; z-index: 2; }
+.ill-filmreveal i:nth-child(2) { left: 10%; top: 25%; width: 38%; height: 52%; transform: rotate(-10deg); }
+.ill-filmreveal i:nth-child(3) { left: 52%; top: 25%; width: 38%; height: 52%; transform: rotate(10deg); }
+.ill-filmreveal i:nth-child(4) { display: none; }

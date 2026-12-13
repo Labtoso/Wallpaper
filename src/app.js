@@ -220,9 +220,12 @@ function moveSquiggle(draw = true) {
   }
   sq.querySelector('path').setAttribute('d', d);
   if (draw && !reduced.matches) {
-    gsap.to(sq, { x, width: w, duration: 0.30, ease: 'power2.out', overwrite: true });
-    gsap.fromTo(sq.querySelector('path'), { strokeDashoffset: 100 },
-      { strokeDashoffset: 0, duration: 0.34, ease: 'power2.out', overwrite: true });
+    const line = sq.querySelector('path');
+    gsap.killTweensOf([sq, line]);
+    const speed = S.intro.switchSpeed;
+    gsap.timeline().timeScale(speed)
+      .to(sq, { x, width: w, duration: 0.44, ease: 'power3.inOut' }, 0)
+      .fromTo(line, { strokeDashoffset: 100 }, { strokeDashoffset: 0, duration: 0.46, ease: 'power2.out' }, 0.10);
   } else {
     gsap.killTweensOf(sq);
     gsap.set(sq, { x, width: w });
@@ -431,7 +434,7 @@ function update({ animate = true, browse = false } = {}) {
   list = next;
   if (browse) renderHomeBrowse();
   renderSheet(); syncControls();
-  if (animate) animateGalleryChange(sheet, previous);
+  if (animate) animateGalleryChange(sheet, previous, browse);
   ScrollTrigger.refresh();
 }
 function galleryPositions(sheet, next, includeLeaving) {
@@ -443,7 +446,12 @@ function galleryPositions(sheet, next, includeLeaving) {
     return [[el.dataset.slug, { rect, ghost: includeLeaving && !kept.has(el.dataset.slug) ? el.cloneNode(true) : null }]];
   }));
 }
-function animateGalleryChange(sheet, previous) {
+const GALLERY_MOTION = {
+  classic: { x: 0, y: 22, scale: 1, duration: 0.44, move: 0.53, ease: 'power3.out', step: 0.025, spread: 0.15 },
+  wave: { x: -18, y: 24, scale: 0.995, duration: 0.52, move: 0.60, ease: 'power3.out', step: 0.035, spread: 0.22 },
+  cinema: { x: 10, y: 34, scale: 0.94, duration: 0.59, move: 0.62, ease: 'power2.out', step: 0.045, spread: 0.26 },
+};
+function animateGalleryChange(sheet, previous, category) {
   const toolbar = $('#controls').getBoundingClientRect();
   const results = list.length ? sheet : $('#empty');
   const bounds = results.getBoundingClientRect();
@@ -459,7 +467,8 @@ function animateGalleryChange(sheet, previous) {
   // Animate only transforms/opacity: all real cards keep their final grid
   // sizes and stay in flow. Disappearing cards use disposable inert copies.
   let leaving;
-  const tl = galleryMotion = gsap.timeline({ onComplete: () => leaving?.remove() });
+  const profile = GALLERY_MOTION[S.gallery.transition] || GALLERY_MOTION.classic;
+  const tl = galleryMotion = gsap.timeline({ onComplete: () => leaving?.remove() }).timeScale(category ? S.intro.switchSpeed : 1);
   if (!recovered) {
     for (const { rect, ghost } of previous.values()) {
       if (!ghost) continue;
@@ -485,12 +494,12 @@ function animateGalleryChange(sheet, previous) {
     const from = !recovered && previous.get(el.dataset.slug)?.rect;
     const rect = el.getBoundingClientRect();
     const x = from ? from.left - rect.left : 0;
-    const y = from ? from.top - rect.top : 22;
+    const y = from ? from.top - rect.top : profile.y;
     const nearby = Boolean(from) && Math.abs(x) < innerWidth * 0.55 && Math.abs(y) < innerHeight * 0.6;
-    tl.fromTo(el, { x: nearby ? x : 0, y: nearby ? y : 22, opacity: nearby ? 1 : 0.15 }, {
-      x: 0, y: 0, opacity: 1, duration: nearby ? 0.53 : 0.44, ease: 'power3.out',
+    tl.fromTo(el, { x: nearby ? x : profile.x, y: nearby ? y : profile.y, scale: nearby ? 1 : profile.scale, opacity: nearby ? 1 : 0.15 }, {
+      x: 0, y: 0, scale: 1, opacity: 1, duration: nearby ? profile.move : profile.duration, ease: profile.ease,
       overwrite: true, clearProps: 'opacity,transform',
-    }, nearby ? 0 : 0.07 + Math.min(index++ * 0.025, 0.15));
+    }, nearby ? 0 : 0.07 + Math.min(index++ * profile.step, profile.spread));
   }
 }
 
@@ -1033,7 +1042,7 @@ function applySettings(st) {
   const root = document.documentElement.dataset;
   Object.assign(root, {
     font: st.design.font, radius: st.design.radius, intro: st.intro.style, height: st.intro.height,
-    hover: st.gallery.hover, size: st.gallery.size, galleryMotion: String(st.gallery.motion), filters: String(st.gallery.filters),
+    hover: st.gallery.hover, size: st.gallery.size, galleryMotion: String(st.gallery.motion), galleryTransition: st.gallery.transition, filters: String(st.gallery.filters),
   });
   if (st.design.grain) root.grain = ''; else delete root.grain;
   const pal = palette(st.design);
@@ -1307,11 +1316,13 @@ if (ok) {
 
 async function startIntro() {
   let mod;
-  try { mod = await import(`./intro-${S.intro.style}.js`); }
+  const style = S.intro.style;
+  const engine = ['panorama', 'filmreveal'].includes(style) ? 'collage' : style;
+  try { mod = await import(`./intro-${engine}.js`); }
   catch (error) { $('#hero').hidden = true; throw error; }
   try { deckApi = mod.intro({
     hero: $('#hero'), deck: $('#deck'), counter: $('#hero-count'), shuffleButton: $('#shuffle'),
     motifs: motifsOfTab(state.cat),
-    reduced, onOpen: (slug, el) => openViewer(slug, el), speed: S.intro.speed,
+    reduced, onOpen: (slug, el) => openViewer(slug, el), speed: S.intro.speed, switchSpeed: S.intro.switchSpeed, style,
   }); } catch (error) { $('#hero').hidden = true; throw error; }  // never leave an empty hero
 }

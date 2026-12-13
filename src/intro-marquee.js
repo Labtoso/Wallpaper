@@ -5,7 +5,7 @@ const { gsap, ScrollTrigger } = window;
 
 const label = n => `${n} ${n === 1 ? 'Motiv' : 'Motive'}`;
 
-export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
+export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1, switchSpeed = 1 }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
   const root = document.createElement('div');
   root.className = 'mq';
@@ -76,8 +76,8 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     if (t && ready) onOpen(t.dataset.slug, t);
   });
 
-  function enter() {
-    const tl = gsap.timeline().timeScale(speed);
+  function enter({ first, category }) {
+    const tl = gsap.timeline().timeScale(first ? speed : category ? switchSpeed : 1);
     rows.forEach((r, i) => {
       tl.fromTo(r.row, { clipPath: i % 2 ? 'inset(0 0 0 100%)' : 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0%)', duration: 1.3, ease: 'expo.inOut' }, i * 0.12);
       tl.fromTo(r.track.querySelectorAll('img'), { scale: 1.25 }, { scale: 1, duration: 1.6, ease: 'expo.out' }, i * 0.12 + 0.3);
@@ -86,8 +86,8 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
     tl.to({}, { duration: 1, onUpdate() { const v = Math.round(this.progress() * pool.length); if (v !== k) { k = v; counter.textContent = label(v); } } }, 0.2);
     return tl.then();
   }
-  function leave() {
-    return gsap.timeline().to(rows.map(r => r.row), { clipPath: (i) => (i % 2 ? 'inset(0 100% 0 0)' : 'inset(0 0 0 100%)'), duration: 0.7, ease: 'power3.in', stagger: 0.06 }).then();
+  function leave(category) {
+    return gsap.timeline().timeScale(category ? switchSpeed : 1).to(rows.map(r => r.row), { clipPath: (i) => (i % 2 ? 'inset(0 100% 0 0)' : 'inset(0 0 0 100%)'), duration: 0.7, ease: 'power3.in', stagger: 0.06 }).then();
   }
 
   let pending = { first: true }, running = false;
@@ -98,9 +98,9 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       const job = pending; pending = null;
       ready = false;
       if (job.list) pool = job.list;
-      if (!job.first && !reduced.matches) await leave();
+      if (!job.first && !reduced.matches) await leave(Boolean(job.list));
       build();
-      if (!reduced.matches) await enter();
+      if (!reduced.matches) await enter({ first: job.first, category: Boolean(job.list) });
       ready = true;
       counter.textContent = label(pool.length);
       hero.classList.add('ready');

@@ -35,8 +35,15 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
       await page.goto(origin);
       await page.locator('#sheet .frame').first().waitFor();
       assert.equal(await page.locator('#sheet [data-slug="fixture-minecraft-lighthouse"]').count(), 1);
-      const svg = filter('SVG Scenes'), all = filter(/^Alle$/);
+      const svg = filter('SVG Scenes'), all = filter(/^Alle$/), minecraft = filter(/^Minecraft$/);
+      await page.locator('#hero.ready').waitFor();
+      const minecraftCount = await minecraft.locator('sup').textContent();
+      await minecraft.click();
+      await page.waitForFunction(count => document.querySelector('#hero.ready') && document.querySelector('#hero-count').textContent.startsWith(count + ' '), minecraftCount);
+      const switchStart = Date.now();
       await svg.click();
+      await page.waitForFunction(() => document.querySelector('#hero.ready') && !document.querySelector('#deck [aria-label*="Minecraft"]'));
+      if (reducedMotion !== 'reduce') assert.ok(Date.now() - switchStart > 850, 'category switch is too abrupt');
       await all.click();
       await svg.click();
       await page.waitForFunction(() => document.querySelector('#hero.ready') && !document.querySelector('#deck [aria-label*="Minecraft"]'));

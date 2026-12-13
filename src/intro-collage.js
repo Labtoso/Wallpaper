@@ -8,7 +8,7 @@ const { gsap, Draggable, ScrollTrigger } = window;
 const rand = gsap.utils.random;
 const MAX = 32;
 
-export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
+export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1, switchSpeed = 1, style = 'collage' }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
   const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
   let pool = motifs;
@@ -82,7 +82,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
   const label = k => `${k} ${k === 1 ? 'Motiv' : 'Motive'}`;
 
   // ---------------------------------------------------------------- deal
-  function deal({ quick = false } = {}) {
+  function deal({ quick = false, category = false } = {}) {
     ready = false;
     hero.classList.remove('ready');
     if (reduced.matches) {
@@ -91,9 +91,32 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       afterDeal();
       return Promise.resolve();
     }
+    const tl = gsap.timeline({ onComplete: afterDeal }).timeScale(quick ? (category ? switchSpeed : 1) : speed);
+    if (style !== 'collage') {
+      // Both entrances share the same tested card layout and interaction,
+      // but tell different stories using only composited transforms.
+      const panorama = style === 'panorama';
+      const order = [...cards].sort(panorama
+        ? (a, b) => (a.x + a.y * 0.5) - (b.x + b.y * 0.5)
+        : (a, b) => Math.abs(a.x - size.w / 2) - Math.abs(b.x - size.w / 2));
+      const drift = Math.min(140, size.w * 0.21);
+      counter.textContent = label(pool.length);
+      order.forEach((c, i) => gsap.set(c.el, {
+        x: panorama ? -drift : (size.w / 2 - c.x) * 0.25,
+        y: panorama ? 12 : 32 + i % 4 * 5,
+        rotation: panorama ? c.rot - 4 : (i % 2 ? 9 : -9),
+        scale: panorama ? 0.94 : 0.80, autoAlpha: 0,
+      }));
+      tl.to(order.map(c => c.el), {
+        x: 0, y: 0, scale: 1, rotation: i => order[i].rot, autoAlpha: 1,
+        duration: quick ? 0.58 : 1.26,
+        ease: panorama ? 'power3.out' : 'back.out(1.13)',
+        stagger: { amount: quick ? 0.34 : 0.83, ease: 'power1.inOut' },
+      });
+      return tl.then();
+    }
     const stacks = cards.map(stackVars);
     cards.forEach((c, i) => gsap.set(c.el, { ...stacks[i], autoAlpha: 0, zIndex: i + 1 }));
-    const tl = gsap.timeline({ onComplete: afterDeal }).timeScale(quick ? 1 : speed);
     // 1. cards drop onto the stack, faster and faster
     counter.textContent = label(pool.length);
     tl.fromTo(cards.map(c => c.el), { autoAlpha: 0, yPercent: -8 }, {
@@ -141,7 +164,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       y: i => gsap.getProperty(cards[i].el, 'y') + (cards[i].y - cy) * 1.5 + 50,
       rotation: () => rand(-35, 35), scale: 0.65, autoAlpha: 0,
       duration: 0.18, ease: 'power2.in', stagger: { amount: 0.08, from: 'random' },
-    }).then();
+    }).timeScale(switchSpeed).then();
   }
 
   function gatherToStack() {
@@ -310,7 +333,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
         build(pick());
         layout();
         if (first && !reduced.matches) await decoded();
-        if (!pending) await deal({ quick: !first });
+        if (!pending) await deal({ quick: !first, category: next.mode === 'scatter' });
         first = false;
       }
     } finally { running = false; }
