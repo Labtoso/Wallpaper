@@ -55,10 +55,11 @@
       "cover": "6834.jpg",
       "credits": []
     },
-    "01": {
+    "Violet": {
       "category": "svg-scenes",
       "unlisted": false,
-      "added": "2026-12-11"
+      "added": "2026-12-11",
+      "credits": []
     }
   }
 }
