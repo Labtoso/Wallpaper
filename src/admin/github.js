@@ -12,10 +12,16 @@ export class GitHubError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
+// Blob creation is content-addressed, so retrying the same bytes is safe.
+export function retryableUpload(error) {
+  return error instanceof TypeError || error?.name === 'TimeoutError'
+    || [408, 429, 500, 502, 503, 504].includes(error?.status);
+}
+
 export class GitHub {
   constructor(token) { this.token = token; this.expires = ''; this.scopes = null; }
 
-  async req(method, path, body, { raw = false } = {}) {
+  async req(method, path, body, { raw = false, signal } = {}) {
     const res = await fetch(API + path, {
       method,
       headers: {
@@ -27,6 +33,7 @@ export class GitHub {
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
+      signal,
     });
     this.expires = res.headers.get('github-authentication-token-expiration') || this.expires;
     if (res.headers.has('x-oauth-scopes')) this.scopes = res.headers.get('x-oauth-scopes');
@@ -73,7 +80,18 @@ export class GitHub {
     return dec.decode(Uint8Array.from(atob(b.content.replace(/\n/g, '')), c => c.charCodeAt(0)));
   }
 
-  blob(base64) { return this.req('POST', this.repoPath('/git/blobs'), { content: base64, encoding: 'base64' }); }
+  async blob(base64, { onRetry = () => {}, pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+    const payload = { content: base64, encoding: 'base64' };
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.req('POST', this.repoPath('/git/blobs'), payload, { signal: AbortSignal.timeout(120_000) });
+      } catch (error) {
+        if (attempt === 3 || !retryableUpload(error)) throw error;
+        onRetry(attempt + 1);
+        await pause(attempt * 1500);
+      }
+    }
+  }
 
   // files: [{ path, sha }] (sha null deletes) or [{ path, text }]
   async commit(message, files, parentSha = null) {

@@ -6,7 +6,7 @@ import {
   baseName, slugify, humanTitle, safeName, applyScheme, applyTitle, numberDuplicates, getPath, setPath, resolveSettings,
   normalizeContent, categoryTree, newId, summarize,
 } from '../shared.js';
-import { GitHub, GitHubError, vault, TOKEN_URL, fileBase64 } from './github.js';
+import { GitHub, GitHubError, retryableUpload, vault, TOKEN_URL, fileBase64 } from './github.js';
 import { THEMES, palette } from '../palette.js';
 
 if (window.top !== window.self) { document.documentElement.textContent = ''; throw new Error('Eingebettet nicht erlaubt'); }
@@ -503,22 +503,27 @@ async function publish(message) {
   try {
     const baseMap = new Map(base.tree.filter(e => e.path.startsWith('assets/')).map(e => [e.path, e]));
     const entries = [];
-    const uploads = [...vfs].filter(([, f]) => f.file);
+    const uploads = [...vfs].filter(([, f]) => f.file && !f.sha);
     let done = 0;
     const total = uploads.reduce((n, [, f]) => n + f.size, 0) || 1;
     let sent = 0;
     const queue = [...uploads];
+    let uploadError;
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
-      while (queue.length) {
-        const [path, f] = queue.shift();
-        status.textContent = `Lade Bilder hoch · ${done + 1} von ${uploads.length}`;
-        const blob = await gh.blob(await fileBase64(f.file));
-        f.sha = blob.sha;
-        done++; sent += f.size; progress(sent / total * 0.9);
+      while (!uploadError && queue.length) {
+        const [, f] = queue.shift();
         status.textContent = `Lade Bilder hoch · ${done} von ${uploads.length}`;
-        void path;
+        try {
+          const blob = await gh.blob(await fileBase64(f.file), {
+            onRetry: attempt => { status.textContent = `${f.file.name} · neuer Versuch (${attempt}/3) …`; },
+          });
+          f.sha = blob.sha;
+          done++; sent += f.size; progress(sent / total * 0.9);
+          status.textContent = `Lade Bilder hoch · ${done} von ${uploads.length}`;
+        } catch (e) { uploadError ||= e; }
       }
     }));
+    if (uploadError) throw uploadError;
     for (const [path, f] of vfs) {
       if (texts.has(path)) continue;
       const was = baseMap.get(path);
@@ -537,12 +542,16 @@ async function publish(message) {
       h('a', { class: 'btn', href: commit.html_url, target: '_blank', rel: 'noopener' }, 'Auf GitHub ansehen'),
       h('button', { type: 'button', class: 'btn btn-main', onclick: () => { overlay.remove(); go('history'); } }, 'Build verfolgen')));
     try { localStorage.removeItem('wp-preview'); } catch { /* ignore */ }
-    await loadAll();
-    render();
+    try {
+      await loadAll();
+      render();
+    } catch { status.append(' Die Verwaltung konnte sich nicht neu laden. Der Upload ist trotzdem gespeichert.'); }
   } catch (e) {
     status.className = 'ov-status err';
     status.textContent = e instanceof GitHubError && e.status === 409 ? e.message : `Fehler: ${e.message}`;
-    overlay.firstChild.append(h('button', { type: 'button', class: 'btn', onclick: () => overlay.remove() }, 'Schließen'));
+    overlay.firstChild.append(h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'btn', onclick: () => overlay.remove() }, 'Schließen'),
+      retryableUpload(e) ? h('button', { type: 'button', class: 'btn btn-main', onclick: () => { overlay.remove(); publish(message); } }, 'Erneut versuchen') : null));
   }
 }
 
@@ -596,7 +605,7 @@ async function loadRuns(card, poll = false) {
 // ---------------------------------------------------------------- views: upload
 function startUpload(mode, folder = null) {
   upload = {
-    mode, folder: folder ?? (mode === 'single' ? '' : null), items: [], scheme: '{name}', titleScheme: '', titleMode: 'ai', ai: new Map(), digits: 2,
+    mode, folder: folder ?? (mode === 'single' ? '' : null), items: [], scheme: '{name}', titleScheme: '', titleMode: 'file', ai: new Map(), digits: 2,
     meta: { title: '', category: '', description: '', credits: [], source: '', license: '', licenseUrl: '', layout: '', header: '', captions: '', accent: '', unlisted: false, tags: [] },
     name: '', featured: false, cover: null,
   };
@@ -646,7 +655,7 @@ function viewUpload(main) {
       }), schemeIn), 'Platzhalter: {pack} {nr} {name} {ki} {titel} {datum} {kategorie}. Größenangaben wie _3840x2160 hängen automatisch an, damit Desktop- und Handy-Version zusammenbleiben.'),
       field('Bildtitel auf der Seite', h('div', {},
         select(TITLE_MODES, u.titleMode, v => { u.titleMode = v; titleIn.hidden = v !== 'custom'; if (v === 'custom') titleIn.focus(); updateNames(); runAi(); }),
-        titleIn), 'Die KI läuft kostenlos direkt in deinem Browser und schaut sich jedes Bild an. Platzhalter fürs eigene Schema: {ki} {pack} {nr} {name} {kategorie}. Titel lassen sich unten einzeln ändern.')),
+        titleIn), 'Standardmäßig kommen die Titel aus den Dateinamen. KI-Titel kannst du hier einschalten; sie laufen direkt im Browser. Platzhalter: {ki} {pack} {nr} {name} {kategorie}. Titel lassen sich unten einzeln ändern.')),
     h('p', { class: 'muted ai-status', id: 'ai-status', role: 'status', hidden: true }),
     h('div', { class: 'names', id: 'names' })));
   updateNames();
@@ -674,7 +683,7 @@ function uploadBlocker(u) {
   if (!u.items.length) return 'Erst Bilder auswählen.';
   if (u.mode === 'new' && !u.name.trim()) return 'Name des Packs fehlt (Abschnitt 2).';
   if (u.mode === 'add' && !packs().some(p => p.folder === u.folder)) return 'Bitte oben einen Ziel-Pack wählen.';
-  if (u.items.some(i => i.file.size > LIMIT)) return 'Dateien über 100 MB nimmt GitHub nicht an. Bitte entfernen oder verkleinern.';
+  if (u.items.some(i => i.file.size > LIMIT)) return 'Mindestens eine Datei ist über 100 MB. Entferne oder verkleinere sie, dann kannst du veröffentlichen.';
   if (aiNeeded(u) && !ai.failed && uploadGroups(u).some(g => !u.ai.has(g.key))) return 'Die KI beschreibt noch die Bilder …';
   return '';
 }
@@ -745,10 +754,12 @@ const section = (n, title, ...children) => h('section', { class: 'sec' }, h('h2'
 async function addFiles(fileList) {
   const u = upload;
   const files = [...fileList].filter(f => IMAGE.test(f.name));
+  if (!files.length) { toast('Keine unterstützten Bilder. Wähle JPG, PNG, WebP, AVIF, GIF oder TIFF.', 'err'); return; }
   for (const file of files) {
     if (u.items.some(i => i.file.name === file.name && i.file.size === file.size)) continue;
     const item = { file, url: URL.createObjectURL(file), w: 0, h: 0, title: '' };
     try { const bmp = await createImageBitmap(file); item.w = bmp.width; item.h = bmp.height; bmp.close(); } catch { /* TIFF etc. */ }
+    if (u !== upload) { URL.revokeObjectURL(item.url); return; }
     u.items.push(item);
   }
   if (u.mode === 'new' && !u.name && files[0]?.webkitRelativePath) u.name = files[0].webkitRelativePath.split('/')[0];

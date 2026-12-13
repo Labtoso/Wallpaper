@@ -47,7 +47,7 @@ function sampleImages() {
     if (p.includes('/git/trees/')) return json({ tree: [] });
     if (p.endsWith('/contents/content/site.json')) return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, body: site });
     if (p.endsWith('/commits')) return json([]);
-    if (p.endsWith('/actions/runs')) return json({ workflow_runs: [] });
+    if (p.endsWith('/actions/workflows/static.yml/runs')) return json({ workflow_runs: [] });
     return json({});
   });
   await page.goto('http://127.0.0.1:4180/admin/');
@@ -55,6 +55,7 @@ function sampleImages() {
   await page.click('text=Anmelden');
   await page.waitForSelector('.adm-nav');
   await page.click('.nav-b:has-text("Inhalte")');
+  await page.locator('select').filter({ has: page.locator('option[value=ai]') }).selectOption('ai');
   const files = sampleImages();
   await page.setInputFiles('.drop input', files);
   const t0 = Date.now();

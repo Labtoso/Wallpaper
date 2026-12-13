@@ -234,6 +234,7 @@ function setCat(id) {
   document.querySelectorAll('#tabs .tab').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cat === id)));
   moveSquiggle();
   deckApi?.show(motifsOfTab(id));
+  renderHomeBrowse();
   update();
 }
 
@@ -879,9 +880,9 @@ function openPackDialog(pack) {
           say('Download startet …'); progress(1);
         } else {
           const files = motifs.flatMap(m => m.variants);
-          const blob = await originalPackZip(files, (p, i) => {
+          const blob = await originalPackZip(files, (p, done) => {
             progress(p);
-            if (i < files.length) say(`Originale laden · ${i + 1} von ${files.length}`);
+            if (done < files.length) say(`Originale geladen · ${done} von ${files.length}`);
           });
           save(blob, `${pack.slug}.zip`);
           say(`Fertig · ${files.length} Bilder · ${bytes(blob.size)}`);
@@ -990,6 +991,23 @@ function parseRoute() {
 const packsIn = catId => data.packs.filter(p => p.listed && p.category === catId);
 const catById = id => data.tree.byId.get(id);
 
+function renderHomeBrowse() {
+  const motifs = motifsOfTab(state.cat);
+  const tabsPacks = state.cat ? packsOfTab(state.cat) : null;
+  const listed = data.packs.filter(p => p.listed && (!tabsPacks || tabsPacks.has(p.slug)));
+  const totalFiles = motifs.reduce((n, m) => n + m.variants.length, 0);
+  $('#stats').innerHTML = `<span class="st-x">${listed.length} Packs · </span>${motifs.length} Motive<span class="st-x"> · ${totalFiles} Dateien</span>`;
+  if (!S.home.showFolders) return;
+  const featured = listed.find(p => p.slug === S.home.featured);
+  if (!state.cat) {
+    renderFolders($('#browse'), data.tree.roots, S.folders.packsOnHome ? packsIn('') : [], featured);
+    return;
+  }
+  const cat = catById(state.cat);
+  const cards = packsIn(cat?.id || '').filter(p => p !== featured);
+  renderFolders($('#browse'), cat?.children || [], cards, featured);
+}
+
 function setupRoute() {
   const hero = $('#hero');
   if (route.type === 'pack') {
@@ -1030,10 +1048,7 @@ function setupRoute() {
   $('#sheet').dataset.layout = S.gallery.layout;
   $('#sheet').dataset.captions = S.gallery.captions;
   if (S.intro.style === 'none') hero.hidden = true;
-  if (S.home.showFolders) {
-    const featured = data.packs.find(p => p.slug === S.home.featured);
-    renderFolders($('#browse'), data.tree.roots, S.folders.packsOnHome ? packsIn('') : [], featured);
-  }
+  renderHomeBrowse();
   return true;
 }
 
@@ -1149,9 +1164,7 @@ function renderFolders(root, cats, packs, featured) {
 }
 
 function renderRelated(pack) {
-  const same = data.packs.filter(p => p.listed && p !== pack && p.category === pack.category);
-  const others = data.packs.filter(p => p.listed && p !== pack && p.category !== pack.category);
-  const pick = [...same, ...others].slice(0, 6);
+  const pick = data.packs.filter(p => p.listed && p !== pack && p.category === pack.category).slice(0, 6);
   if (!pick.length) return;
   const box = $('#related');
   box.hidden = false;
@@ -1182,10 +1195,7 @@ if (ok) {
       scrollTrigger: { trigger: '#hero', start: '35% top', end: 'bottom top', scrub: 0.6 },
     });
   }
-  const listed = data.packs.filter(p => p.listed);
-  const listedMotifs = data.motifs.filter(m => m.packInfo?.listed);
-  const totalFiles = listedMotifs.reduce((n, m) => n + m.variants.length, 0);
-  $('#stats').innerHTML = `<span class="st-x">${listed.length} Packs · </span>${listedMotifs.length} Motive<span class="st-x"> · ${totalFiles} Dateien</span>`;
+
   if (route.type === 'home' && S.intro.style !== 'none') startIntro();
   const initial = decodeURIComponent(location.hash.slice(1));
   if (initial && data.motifs.some(m => m.slug === initial)) openViewer(initial, null, { push: false });

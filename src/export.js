@@ -167,16 +167,39 @@ export function zip(entries) {
 
 // Pages hosts the originals only. Assemble the same lossless archive on demand.
 export async function originalPackZip(variants, onProgress = () => {}) {
-  const entries = [];
-  for (const [i, variant] of variants.entries()) {
+  const sources = variants.map(variant => {
     const name = variant.packPath || variant.name;
     if (!name || name.includes('\\') || name.split('/').some(part => !part || part === '.' || part === '..')) {
       throw new Error('Ungültiger Name im ZIP.');
     }
-    onProgress(i / variants.length, i, variant);
-    const blob = await fetchBlob(variant.src, p => onProgress((i + p) / variants.length, i, variant));
-    entries.push({ name, bytes: new Uint8Array(await blob.arrayBuffer()) });
-  }
-  onProgress(1, variants.length);
+    return { name, url: variant.src };
+  });
+  const entries = Array(sources.length);
+  const loaded = sources.map(() => 0);
+  let next = 0, done = 0, total = 0, failed = false;
+  const report = () => onProgress(sources.length ? total / sources.length : 1, done);
+  report();
+  const worker = async () => {
+    while (!failed && next < sources.length) {
+      const i = next++;
+      const { name, url } = sources[i];
+      const progress = (p, finished = false) => {
+        if (failed) return;
+        total += p - loaded[i];
+        loaded[i] = p;
+        if (finished) done++;
+        report();
+      };
+      try {
+        const blob = await fetchBlob(url, p => progress(p));
+        entries[i] = { name, bytes: new Uint8Array(await blob.arrayBuffer()) };
+        progress(1, true);
+      } catch (error) {
+        failed = true;
+        throw new Error(name + ': ' + (error.message || 'Download fehlgeschlagen'), { cause: error });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, sources.length) }, worker));
   return zip(entries);
 }
