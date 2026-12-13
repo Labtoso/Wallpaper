@@ -63,10 +63,19 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core')
     assert.ok(slow > first + 700, `preview ignored the tempo control: ${Math.round(first)}ms vs ${Math.round(slow)}ms`);
     await frame.locator('#f-format button[data-v="desktop"]').click();
     assert.equal(await frame.locator('#f-format button[data-v="desktop"]').getAttribute('aria-pressed'), 'true');
+    const motion = page.getByRole('checkbox', { name: 'Animierte Galerie-Übergänge' });
+    assert.ok(await motion.isChecked());
+    await page.getByText('Animierte Galerie-Übergänge', { exact: true }).click();
+    assert.ok(!(await motion.isChecked()));
+    await frame.locator('html[data-gallery-motion="false"]').waitFor({ state: 'attached' });
+    await frame.locator('#f-format button[data-v="mobile"]').click();
+    assert.equal(await frame.locator('.gallery-leaving').count(), 0);
+    assert.equal(await frame.locator('#f-format button[data-v="mobile"]').getAttribute('aria-pressed'), 'true');
     await page.getByRole('button', { name: 'Veröffentlichen', exact: true }).click();
     await page.getByRole('link', { name: 'Auf GitHub ansehen' }).waitFor();
     assert.ok(published);
     assert.equal(saved.settings.intro.speed, 0.5);
+    assert.equal(saved.settings.gallery.motion, false);
     assert.deepEqual(errors, []);
     console.log(`Pass: start animation ${Math.round(first)}ms @ 1×, ${Math.round(slow)}ms @ 0.5×; mock publish saved 0.5×.`);
   } finally { await browser.close(); }

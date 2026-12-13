@@ -202,7 +202,9 @@ img { display: block; max-width: 100%; }
 #sheet, #empty { overflow-anchor: none; }
 .frame-img img[data-variant-pending] { visibility: hidden; }
 
-.format-leaving {
+[data-gallery-motion='true'] .controls :is(.seg button, .color-toggle, .swatch) { transition: transform .18s var(--ease), color .16s, background-color .16s; }
+[data-gallery-motion='true'] .controls :is(.seg button, .color-toggle, .swatch):active { transform: translateY(1px) scale(.96); }
+.gallery-leaving {
   position: fixed; inset: 0; z-index: 4; pointer-events: none;
   clip-path: inset(var(--top, 0px) 0 0 0);
 }

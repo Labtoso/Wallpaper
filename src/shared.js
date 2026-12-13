@@ -98,6 +98,7 @@ export const SCHEMA = [
     { key: 'design.grain', type: 'toggle', label: 'Filmkorn über der Seite', default: false },
   ] },
   { group: 'Galerie', icon: '▦', items: [
+    { key: 'gallery.motion', type: 'toggle', label: 'Animierte Galerie-Übergänge', default: true },
     { key: 'gallery.layout', type: 'choice', label: 'Bilder anzeigen als', default: 'sheet', options: [
       ['sheet', 'Kontaktbogen', 'Echte Seitenverhältnisse in Reihen'],
       ['grid', 'Raster', 'Gleich große Kacheln'],
@@ -146,9 +147,11 @@ export const SCHEMA = [
   ] },
 ];
 
+const settingOptions = key => SCHEMA.flatMap(group => group.items).find(setting => setting.key === key).options;
+
 export const PACK_FIELDS = {
-  layout: [['', 'Wie Galerie-Einstellung'], ...SCHEMA[2].items[0].options.map(([v, l]) => [v, l])],
-  header: [['', 'Wie Pack-Seite-Einstellung'], ...SCHEMA[4].items[0].options.map(([v, l]) => [v, l])],
+  layout: [['', 'Wie Galerie-Einstellung'], ...settingOptions('gallery.layout').map(([v, l]) => [v, l])],
+  header: [['', 'Wie Pack-Seite-Einstellung'], ...settingOptions('packPage.header').map(([v, l]) => [v, l])],
   captions: [['', 'Wie Galerie-Einstellung'], ['always', 'Immer'], ['hover', 'Beim Darüberfahren'], ['never', 'Nie']],
   roles: ['Künstler', 'Fotograf', 'Quelle', 'Idee', 'Bearbeitung', 'KI-Modell', 'Dank an'],
   licenses: ['', 'Eigene Werke', 'CC0', 'CC BY 4.0', 'CC BY-SA 4.0', 'CC BY-NC 4.0', 'Unsplash-Lizenz', 'Pexels-Lizenz', 'Fan-Art', 'Nur privat'],

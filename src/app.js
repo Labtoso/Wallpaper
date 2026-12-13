@@ -30,8 +30,8 @@ const FAMILIES = {
 };
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const { gsap, Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger } = window;
-gsap.registerPlugin(Flip, SplitText, Draggable, InertiaPlugin, ScrollTrigger);
+const { gsap, SplitText, Draggable, InertiaPlugin, ScrollTrigger } = window;
+gsap.registerPlugin(SplitText, Draggable, InertiaPlugin, ScrollTrigger);
 gsap.defaults({ ease: 'expo.out', duration: 0.8 });
 const syncMotion = () => gsap.globalTimeline.timeScale(reduced.matches ? 30 : 1);
 syncMotion();
@@ -242,8 +242,7 @@ function setCat(id) {
   document.querySelectorAll('#tabs .tab').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cat === id)));
   moveSquiggle();
   deckApi?.show(motifsOfTab(id));
-  renderHomeBrowse();
-  update();
+  update({ browse: true });
 }
 
 // ---------------------------------------------------------------- controls
@@ -346,7 +345,7 @@ function flushBatch() {
   const items = batch.filter(el => el.isConnected && !el._shown); batch = [];
   if (!items.length) return;
   items.forEach(el => { el._shown = true; });
-  if (!reduced.matches) gsap.fromTo(items, { opacity: 0.3, y: 14 },
+  if (S.gallery.motion && !reduced.matches) gsap.fromTo(items, { opacity: 0.3, y: 14 },
     { opacity: 1, y: 0, duration: 0.36, stagger: { amount: 0.12 }, overwrite: 'auto', clearProps: 'opacity,transform' });
 }
 function frameFor(m) {
@@ -415,43 +414,36 @@ function renderSheet() {
   $('#empty').hidden = list.length > 0;
 }
 
-let renderedFormat, formatMotion;
-function update({ animate = true } = {}) {
-  const formatChange = route.type === 'home' && renderedFormat !== undefined && renderedFormat !== state.format;
+let renderedFormat, galleryMotion;
+function update({ animate = true, browse = false } = {}) {
+  const formatChange = renderedFormat !== undefined && renderedFormat !== state.format;
   renderedFormat = state.format;
-  list = filtered();
+  const next = filtered();
+  const changed = formatChange || browse || list.length !== next.length || list.some((m, i) => m !== next[i]);
   writeUrl();
   const sheet = $('#sheet');
-  // Finish a different filter's layout tween before the format pass. Capture
-  // an interrupted format animation at its current visual positions.
-  Flip.killFlipsOf(sheet.querySelectorAll('.frame'));
-  const previous = formatChange && animate && !reduced.matches ? formatPositions(sheet) : null;
-  formatMotion?.progress(1);
-  formatMotion = null;
-  if (animate && !formatChange) {
-    const gap = sheet.getBoundingClientRect().top - $('#controls').getBoundingClientRect().bottom;
-    if (gap < -1) window.scrollTo({ top: scrollY + gap, behavior: 'instant' });
-  }
-  const before = [...sheet.querySelectorAll('.frame')].filter(isInView);
-  const flipState = animate && !formatChange && before.length && list.length <= 160 && !reduced.matches ? Flip.getState(before) : null;
+  if (animate && !changed) { syncControls(); return; }
+
+  // Capture an interrupted filter tween at its current visual positions.
+  const previous = animate && S.gallery.motion && !reduced.matches ? galleryPositions(sheet, next, !browse) : null;
+  galleryMotion?.progress(1);
+  galleryMotion = null;
+  list = next;
+  if (browse) renderHomeBrowse();
   renderSheet(); syncControls();
-  if (flipState) Flip.from(flipState, {
-    targets: [...sheet.querySelectorAll('.frame')].filter(isInView),
-    duration: 0.32, ease: 'power2.out', absolute: true, scale: false,
-  });
-  if (formatChange) animateFormatChange(sheet, previous);
+  if (animate) animateGalleryChange(sheet, previous);
   ScrollTrigger.refresh();
 }
-function formatPositions(sheet) {
-  const kept = new Set(list.map(m => m.slug));
+function galleryPositions(sheet, next, includeLeaving) {
+  const kept = new Set(next.map(m => m.slug));
   const top = $('#controls').getBoundingClientRect().bottom;
   return new Map([...sheet.querySelectorAll('.frame')].flatMap(el => {
     const rect = el.getBoundingClientRect();
     if (rect.bottom <= top || rect.top >= innerHeight || !rect.width) return [];
-    return [[el.dataset.slug, { rect, ghost: kept.has(el.dataset.slug) ? null : el.cloneNode(true) }]];
+    return [[el.dataset.slug, { rect, ghost: includeLeaving && !kept.has(el.dataset.slug) ? el.cloneNode(true) : null }]];
   }));
 }
-function animateFormatChange(sheet, previous) {
+function animateGalleryChange(sheet, previous) {
   const toolbar = $('#controls').getBoundingClientRect();
   const results = list.length ? sheet : $('#empty');
   const bounds = results.getBoundingClientRect();
@@ -467,12 +459,12 @@ function animateFormatChange(sheet, previous) {
   // Animate only transforms/opacity: all real cards keep their final grid
   // sizes and stay in flow. Disappearing cards use disposable inert copies.
   let leaving;
-  const tl = formatMotion = gsap.timeline({ onComplete: () => leaving?.remove() });
+  const tl = galleryMotion = gsap.timeline({ onComplete: () => leaving?.remove() });
   if (!recovered) {
     for (const { rect, ghost } of previous.values()) {
       if (!ghost) continue;
       if (!leaving) {
-        leaving = h('div', { class: 'format-leaving', 'aria-hidden': 'true', inert: true, '--top': `${Math.max(0, toolbar.bottom)}px` });
+        leaving = h('div', { class: 'gallery-leaving', 'aria-hidden': 'true', inert: true, '--top': `${Math.max(0, toolbar.bottom)}px` });
         document.body.append(leaving);
       }
       const img = ghost.querySelector('img');
@@ -642,7 +634,7 @@ function openViewer(slug, fromEl, { push = true } = {}) {
   if (!wasOpen) view.focus = fromEl || document.activeElement;
   if (thumb && !wasOpen) vImg.src = thumb.currentSrc || thumb.src;
   show();
-  if (!wasOpen && !reduced.matches) animateIn(thumb);
+  if (!wasOpen && S.gallery.motion && !reduced.matches) animateIn(thumb);
 }
 
 // Where the picture will sit inside the stage (object-fit: contain).
@@ -713,7 +705,7 @@ function showMotif(m, variant, dir = 0) {
   $('#v-options').replaceChildren(view.panel);
   setImage(v, dir);
   $('#prev').hidden = $('#next').hidden = all.length < 2;
-  if (!same && !reduced.matches) {
+  if (!same && S.gallery.motion && !reduced.matches) {
     title._split = SplitText.create(title, { type: 'words,chars', mask: 'words' });
     gsap.from(title._split.chars, { yPercent: 110, rotation: 10, duration: 0.30, stagger: { amount: 0.13 } });
     gsap.from(['#v-index', '#v-pack', ...$('#v-specs').children, ...$('#v-options .opts').children], {
@@ -745,7 +737,7 @@ function setImage(v, dir) {
   full.decode().then(() => {
     if (token !== imgToken || view.closing) return;
     paint(v.preview);
-    if (dir && !reduced.matches) gsap.fromTo(vImg, { x: dir * 16, opacity: 0.45 },
+    if (dir && S.gallery.motion && !reduced.matches) gsap.fromTo(vImg, { x: dir * 16, opacity: 0.45 },
       { x: 0, opacity: 1, duration: 0.27, ease: 'power2.out', clearProps: 'opacity,transform', overwrite: true });
   }, () => paint(v.thumb));
 }
@@ -780,7 +772,7 @@ function closeViewer({ fromHistory = false } = {}) {
   const tr = target?.getBoundingClientRect();
   const visibleTarget = tr && tr.width && tr.bottom > 0 && tr.top < innerHeight;
   $('#crop').hidden = true; $('#crop-box')._hidden = true;
-  if (reduced.matches) done();
+  if (reduced.matches || !S.gallery.motion) done();
   else {
     const tl = gsap.timeline({ onComplete: done });
     tl.to('#panel', { xPercent: 8, autoAlpha: 0, duration: 0.22, ease: 'power2.in' }, 0);
@@ -1002,7 +994,7 @@ function openPackDialog(pack) {
   $('#pd-options').replaceChildren(panel);
   if (viewer.open) viewer.append(dlg); else document.body.append(dlg);
   dlg.showModal();
-  gsap.timeline()
+  if (S.gallery.motion && !reduced.matches) gsap.timeline()
     .fromTo(dlg, { autoAlpha: 0, y: 40, scale: 0.96 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.7 })
     .from(['#pd-title', ...$('#pd-options .opts').children], { autoAlpha: 0, y: 14, stagger: 0.03, duration: 0.5 }, 0.1);
   dlg.addEventListener('close', () => { if (view.panel) view.panel.redraw(); placeCrop(); }, { once: true });
@@ -1041,7 +1033,7 @@ function applySettings(st) {
   const root = document.documentElement.dataset;
   Object.assign(root, {
     font: st.design.font, radius: st.design.radius, intro: st.intro.style, height: st.intro.height,
-    hover: st.gallery.hover, size: st.gallery.size, filters: String(st.gallery.filters),
+    hover: st.gallery.hover, size: st.gallery.size, galleryMotion: String(st.gallery.motion), filters: String(st.gallery.filters),
   });
   if (st.design.grain) root.grain = ''; else delete root.grain;
   const pal = palette(st.design);
@@ -1263,7 +1255,7 @@ function renderFolders(root, cats, packs, featured) {
   root._folderObserver?.disconnect();
   root.replaceChildren(...parts);
   root.hidden = !parts.length;
-  if (!reduced.matches && parts.length) {
+  if (!reduced.matches && S.gallery.motion && parts.length) {
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) if (entry.isIntersecting) {
         observer.unobserve(entry.target);
