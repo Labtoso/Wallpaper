@@ -1222,14 +1222,13 @@ function designCats() {
 function viewDesign(main) {
   const settings = resolveSettings(draft.settings);
   const list = packs();
-  const frame = h('iframe', { class: 'pv-frame', title: 'Vorschau', loading: 'lazy' });
+  const frame = h('iframe', { class: 'pv-frame', title: 'Vorschau', src: '/?vorschau', loading: 'lazy' });
   // on touch screens the preview is locked so scrolling over it cannot press buttons inside
   const lock = h('button', { type: 'button', class: 'pv-lock', onclick: () => { lock.hidden = true; } }, 'Antippen, um die Vorschau zu bedienen');
   const pageSel = select([['/', 'Startseite'], ...list.map(p => [`/pack/${p.slug}/`, `Pack: ${p.name}`]), ...[...tree().byId.values()].map(c => [`/kategorie/${c.path}/`, `Ordner: ${c.name}`])], '/', v => { frame.dataset.path = v; refresh(true); });
   const refresh = (immediate = false) => {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
-      if (!frame.isConnected) return;
       try { localStorage.setItem('wp-preview', JSON.stringify({ settings: resolveSettings(draft.settings), packs: previewPacks() })); } catch { /* quota */ }
       frame.src = `${frame.dataset.path || '/'}?vorschau&t=${Date.now()}`;
     }, immediate ? 0 : 700);
@@ -1250,7 +1249,7 @@ function viewDesign(main) {
     h('div', { class: 'design' },
       h('div', { class: 'design-form', 'data-cat': designCat }, designCats(), groups,
         h('button', { type: 'button', class: 'lnk lnk-danger', onclick: async () => { if (await ask('Alle Einstellungen auf Standard zurücksetzen?', 'Zurücksetzen', true)) { draft.settings = {}; log.settings.add('alles zurückgesetzt'); render(); } } }, 'Alles auf Standard')),
-      h('div', { class: 'design-pv' }, h('div', { class: 'row' }, pageSel, device, h('button', { type: 'button', class: 'btn', title: 'Vorschau neu laden und Startanimation abspielen', 'aria-label': 'Vorschau neu laden', onclick: () => refresh(true) }, '↻')), h('div', { class: 'pv-wrap', 'data-device': 'desk' }, frame, lock))));
+      h('div', { class: 'design-pv' }, h('div', { class: 'row' }, pageSel, device, h('button', { type: 'button', class: 'btn', onclick: () => refresh(true) }, '↻')), h('div', { class: 'pv-wrap', 'data-device': 'desk' }, frame, lock))));
   refresh(true);
 }
 

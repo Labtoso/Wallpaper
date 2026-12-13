@@ -2,7 +2,7 @@
   "version": 1,
   "settings": {
     "intro": {
-      "speed": 0.5,
+      "speed": 1,
       "style": "collage"
     },
     "design": {

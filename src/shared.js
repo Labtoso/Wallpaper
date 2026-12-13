@@ -76,16 +76,13 @@ export const SCHEMA = [
       ['wall', 'Raster-Wand', 'Spalten rücken im Takt weiter, Pack-Wechsel als Klapp-Welle'],
       ['ring', '3D-Karussell', 'Bilder drehen sich im Ring, werfen und aufklappen'],
       ['collage', 'Collage', 'Stapel wird zur schwebenden Collage ausgeteilt'],
-      ['panorama', 'Panorama', 'Die Bilder gleiten in einer breiten Welle von links ins Bild'],
-      ['filmreveal', 'Filmstaffel', 'Bilder entfalten sich aus der Mitte und federn weich ein'],
       ['marquee', 'Laufband', 'Bildreihen laufen endlos gegeneinander'],
       ['stage', 'Bühne', 'Ein Motiv groß mit Kamerafahrt, sanfte Überblendung'],
       ['flip', 'Kachel-Flip', 'Mosaik, dessen Kacheln nacheinander umklappen'],
       ['depth', 'Tiefenflug', 'Bilder schweben aus der Tiefe auf dich zu'],
       ['none', 'Ohne', 'Direkt zu Ordnern und Bildern'],
     ] },
-    { key: 'intro.speed', type: 'range', label: 'Tempo der Startanimation', hint: 'Unter 1× läuft das Intro langsamer. Die Format-Filter bleiben direkt bedienbar.', default: 1, min: 0.5, max: 2, step: 0.1, unit: '×' },
-    { key: 'intro.switchSpeed', type: 'range', label: 'Tempo beim Kategorienwechsel', hint: 'Regelt den Wechsel oben, etwa von Minecraft zu SVG Scenes.', default: 0.6, min: 0.4, max: 1.6, step: 0.1, unit: '×' },
+    { key: 'intro.speed', type: 'range', label: 'Tempo der Animation', default: 1, min: 0.5, max: 2, step: 0.1, unit: '×' },
     { key: 'intro.height', type: 'choice', label: 'Höhe des Startbereichs', default: 'full', options: [['full', 'Ganzer Bildschirm'], ['tall', 'Hoch (75 %)'], ['compact', 'Kompakt (55 %)']] },
     { key: 'home.tagline', type: 'text', label: 'Untertitel neben dem Logo', default: 'Wallpaper', max: 40 },
     { key: 'home.featured', type: 'pack', label: 'Hervorgehobenes Pack', default: '', hint: 'Erscheint als großes Banner über den Ordnern.' },
@@ -101,12 +98,6 @@ export const SCHEMA = [
     { key: 'design.grain', type: 'toggle', label: 'Filmkorn über der Seite', default: false },
   ] },
   { group: 'Galerie', icon: '▦', items: [
-    { key: 'gallery.motion', type: 'toggle', label: 'Animierte Galerie-Übergänge', default: true },
-    { key: 'gallery.transition', type: 'choice', label: 'Stil der Galerie-Übergänge', default: 'wave', options: [
-      ['classic', 'Klassisch', 'Die bisherigen gleitenden Kartenbewegungen'],
-      ['wave', 'Welle', 'Karten gleiten gestaffelt ein, von links nach rechts'],
-      ['cinema', 'Kino', 'Gestaffelter Tiefeneffekt mit sanfter Entfaltung'],
-    ] },
     { key: 'gallery.layout', type: 'choice', label: 'Bilder anzeigen als', default: 'sheet', options: [
       ['sheet', 'Kontaktbogen', 'Echte Seitenverhältnisse in Reihen'],
       ['grid', 'Raster', 'Gleich große Kacheln'],
@@ -155,11 +146,9 @@ export const SCHEMA = [
   ] },
 ];
 
-const settingOptions = key => SCHEMA.flatMap(group => group.items).find(setting => setting.key === key).options;
-
 export const PACK_FIELDS = {
-  layout: [['', 'Wie Galerie-Einstellung'], ...settingOptions('gallery.layout').map(([v, l]) => [v, l])],
-  header: [['', 'Wie Pack-Seite-Einstellung'], ...settingOptions('packPage.header').map(([v, l]) => [v, l])],
+  layout: [['', 'Wie Galerie-Einstellung'], ...SCHEMA[2].items[0].options.map(([v, l]) => [v, l])],
+  header: [['', 'Wie Pack-Seite-Einstellung'], ...SCHEMA[4].items[0].options.map(([v, l]) => [v, l])],
   captions: [['', 'Wie Galerie-Einstellung'], ['always', 'Immer'], ['hover', 'Beim Darüberfahren'], ['never', 'Nie']],
   roles: ['Künstler', 'Fotograf', 'Quelle', 'Idee', 'Bearbeitung', 'KI-Modell', 'Dank an'],
   licenses: ['', 'Eigene Werke', 'CC0', 'CC BY 4.0', 'CC BY-SA 4.0', 'CC BY-NC 4.0', 'Unsplash-Lizenz', 'Pexels-Lizenz', 'Fan-Art', 'Nur privat'],

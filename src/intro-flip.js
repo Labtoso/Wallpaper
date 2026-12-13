@@ -5,7 +5,7 @@ const { gsap, ScrollTrigger } = window;
 const BEAT = 2.2;
 const label = n => `${n} ${n === 1 ? 'Motiv' : 'Motive'}`;
 
-export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1, switchSpeed = 1 }) {
+export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, reduced, speed = 1 }) {
   if (!motifs.length) { hero.hidden = true; return { show() {} }; }
   const grid = document.createElement('div');
   grid.className = 'fl';
@@ -86,17 +86,17 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
 
   function enter() {
     const max = Math.max(...tiles.map(t => t.c + t.r)) || 1;
-    const tl = gsap.timeline().timeScale(speed);
+    const tl = gsap.timeline();
     tl.fromTo(tiles.map(t => t.inner), { autoAlpha: 0, scale: 0.7, rotationX: -40 }, { autoAlpha: 1, scale: 1, rotationX: 0, duration: 1.1, ease: 'expo.out', stagger: i => (tiles[i].c + tiles[i].r) / max * 0.9 }, 0.1);
     let k = -1;
     tl.to({}, { duration: 1, onUpdate() { const v = Math.round(this.progress() * pool.length); if (v !== k) { k = v; counter.textContent = label(v); } } }, 0.2);
     return tl.then();
   }
-  function wave(category) {
+  function wave() {
     queue = [];
     const max = Math.max(...tiles.map(t => t.c + t.r)) || 1;
     if (reduced.matches) { tiles.forEach(t => paint(t, next())); return Promise.resolve(); }
-    const tl = gsap.timeline().timeScale(category ? switchSpeed : 1);
+    const tl = gsap.timeline();
     tiles.forEach(t => tl.add(turn(t, next(), 0, 1), (t.c + t.r) / max * 0.8));
     return tl.then();
   }
@@ -116,7 +116,7 @@ export function intro({ hero, deck, counter, shuffleButton, motifs, onOpen, redu
       ready = false;
       if (job.list) pool = job.list;
       if (job.first) { layout(); if (!reduced.matches) await enter(); }
-      else await wave(Boolean(job.list));
+      else await wave();
       ready = true;
       counter.textContent = label(pool.length);
       hero.classList.add('ready');
