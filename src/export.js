@@ -164,3 +164,19 @@ export function zip(entries) {
   end.setUint32(12, size, true); end.setUint32(16, offset, true);
   return new Blob([...parts, ...central, end], { type: 'application/zip' });
 }
+
+// Pages hosts the originals only. Assemble the same lossless archive on demand.
+export async function originalPackZip(variants, onProgress = () => {}) {
+  const entries = [];
+  for (const [i, variant] of variants.entries()) {
+    const name = variant.packPath || variant.name;
+    if (!name || name.includes('\\') || name.split('/').some(part => !part || part === '.' || part === '..')) {
+      throw new Error('Ungültiger Name im ZIP.');
+    }
+    onProgress(i / variants.length, i, variant);
+    const blob = await fetchBlob(variant.src, p => onProgress((i + p) / variants.length, i, variant));
+    entries.push({ name, bytes: new Uint8Array(await blob.arrayBuffer()) });
+  }
+  onProgress(1, variants.length);
+  return zip(entries);
+}

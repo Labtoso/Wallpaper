@@ -532,7 +532,7 @@ async function publish(message) {
     status.textContent = 'Speichere in GitHub …';
     const commit = await gh.commit(message, entries, base.head.sha);
     progress(1);
-    status.replaceChildren('Gespeichert. Die Seite wird jetzt neu gebaut, das dauert meist 1 bis 3 Minuten.');
+    status.replaceChildren('Upload in GitHub gespeichert. Die Bilder sind online, sobald die Veröffentlichung in „Build verfolgen“ grün ist.');
     overlay.firstChild.append(h('div', { class: 'row' },
       h('a', { class: 'btn', href: commit.html_url, target: '_blank', rel: 'noopener' }, 'Auf GitHub ansehen'),
       h('button', { type: 'button', class: 'btn btn-main', onclick: () => { overlay.remove(); go('history'); } }, 'Build verfolgen')));
@@ -694,7 +694,18 @@ function aiDescribe(file) {
     ai.worker.onerror = e => { ai.failed = e.message || 'Worker-Fehler'; for (const done of ai.waiting.values()) done({ error: ai.failed }); ai.waiting.clear(); };
   }
   const id = ++ai.seq;
-  return new Promise(resolve => { ai.waiting.set(id, resolve); ai.worker.postMessage({ id, file }); });
+  return new Promise(resolve => {
+    const timeout = setTimeout(() => {
+      ai.waiting.delete(id);
+      ai.worker?.terminate();
+      ai.worker = null;
+      resolve({ error: 'Zeitlimit für die Beschreibung erreicht' });
+    }, 60_000);
+    const finish = result => { clearTimeout(timeout); resolve(result); };
+    ai.waiting.set(id, finish);
+    try { ai.worker.postMessage({ id, file }); }
+    catch (e) { ai.waiting.delete(id); finish({ error: e.message }); }
+  });
 }
 
 // Describes every motif that has no description yet, one after another.
@@ -710,7 +721,8 @@ async function runAi() {
       u.ai.set(g.key, r);
       updateNames();
     }
-  } finally { ai.busy = false; }
+  } catch (e) { ai.failed = e.message || 'KI konnte nicht gestartet werden'; }
+  finally { ai.busy = false; }
   aiStatus(); syncReady();
 }
 
@@ -1294,8 +1306,15 @@ async function watchDeploy(status, frame, reload, wasRunning = false) {
   const [cls, label] = RUN[r.conclusion || r.status] || ['', r.conclusion || r.status];
   status.replaceChildren(h('span', { class: `pill ${cls}` }, label), ' ',
     running ? 'Build läuft gerade. Die Live-Seite lädt automatisch neu, sobald er fertig ist.' : `Letzter Build: ${r.display_title} · ${when}. Neue Inhalte brauchen danach bis zu 10 Minuten, bis GitHub sie überall ausliefert.`);
-  if (wasRunning && !running) { toast('Build fertig, Live-Seite neu geladen.'); reload(); }
-  if (running) setTimeout(() => watchDeploy(status, frame, reload, true), 8000);
+  if (wasRunning && !running && r.conclusion === 'success') {
+    toast('Veröffentlicht. Live-Seite neu geladen.');
+    reload();
+  }
+  if (running || (r.conclusion === 'failure' && r.run_attempt === 1 &&
+      Date.now() - new Date(r.updated_at).getTime() < 5 * 60_000)) {
+    if (!running) status.append(' GitHub versucht die Veröffentlichung automatisch noch einmal.');
+    setTimeout(() => watchDeploy(status, frame, reload, wasRunning || running), 8000);
+  }
 }
 
 function previewPacks() {

@@ -15,7 +15,9 @@ assets/
 - Jeder direkte Unterordner von `assets` ist ein Pack. Unterordner darin gehören zum selben Pack.
 - Dateien, die sich nur durch eine Größen- oder Geräteangabe am Ende unterscheiden (`_3840x2160`, `_9x16`, `-mobile`, `-desktop`, `_4k`, `-hoch`, `-quer` …), werden zu einem Motiv mit mehreren Dateien zusammengefasst.
 - Unterstützt: JPG, PNG, WebP, AVIF, GIF, TIFF. Versteckte Dateien und Ordner (mit Punkt am Anfang) werden ignoriert.
-- Nach dem Push auf `main` baut GitHub Actions die Seite neu: Vorschaubilder, Farben, Seitenverhältnisse und ZIP-Packs werden automatisch erzeugt.
+- Nach dem Push auf `main` baut GitHub Actions die Seite neu: Vorschaubilder, Farben und Seitenverhältnisse werden automatisch erzeugt. Pack-ZIPs erstellt der Browser beim Download aus den unveränderten Originalen, damit das Pages-Deployment nicht jedes Bild doppelt enthält.
+
+- Auf [wallpaper.labtoso.de/admin/](https://wallpaper.labtoso.de/admin/) kannst du im Browser unter **Hochladen** Bilder als Einzelbilder, neues Pack oder Ergänzung auswählen und dann **Jetzt veröffentlichen**. **Build verfolgen** zeigt den Status. Scheitert der erste Pages-Lauf, startet GitHub automatisch einmal einen frischen Build, solange kein neuerer Commit auf `main` liegt. Die bisherige Website bleibt bei einem Fehler online.
 
 ### Mit dem portablen Windows-Programm
 

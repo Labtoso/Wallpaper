@@ -101,7 +101,7 @@ export class GitHub {
 
   commits(n = 12) { return this.req('GET', this.repoPath(`/commits?sha=${REPO.branch}&per_page=${n}`)); }
   async runs(n = 6) {
-    try { return (await this.req('GET', this.repoPath(`/actions/runs?branch=${REPO.branch}&per_page=${n}`))).workflow_runs; }
+    try { return (await this.req('GET', this.repoPath(`/actions/workflows/static.yml/runs?branch=${REPO.branch}&per_page=${n}`))).workflow_runs; }
     catch (e) { if (e.status === 403 || e.status === 404) return null; throw e; }
   }
 }

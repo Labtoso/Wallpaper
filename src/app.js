@@ -1,6 +1,6 @@
 import { resolveSettings, categoryTree, subtree } from './shared.js';
 import { palette, paletteCss } from './palette.js';
-import { ASPECTS, FORMATS, targetSize, bestVariant, layout, outputFormat, isPassthrough, render, save, saveUrl, zip } from './export.js';
+import { ASPECTS, FORMATS, targetSize, bestVariant, layout, outputFormat, isPassthrough, render, save, saveUrl, zip, originalPackZip } from './export.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (tag, attrs = {}, ...children) => {
@@ -872,13 +872,23 @@ function openPackDialog(pack) {
     pack,
     onChange: () => panel.redraw(),
     onGo: (btn, hint) => runBusy(btn, hint, async (progress, say) => {
+      const motifs = data.motifs.filter(m => m.pack === pack.slug);
       if (isPassthrough(opts)) {
-        saveUrl(pack.zip, `${pack.slug}.zip`);
-        say('Download startet …'); progress(1);
+        if (pack.zip) {
+          saveUrl(pack.zip, `${pack.slug}.zip`);
+          say('Download startet …'); progress(1);
+        } else {
+          const files = motifs.flatMap(m => m.variants);
+          const blob = await originalPackZip(files, (p, i) => {
+            progress(p);
+            if (i < files.length) say(`Originale laden · ${i + 1} von ${files.length}`);
+          });
+          save(blob, `${pack.slug}.zip`);
+          say(`Fertig · ${files.length} Bilder · ${bytes(blob.size)}`);
+        }
         return;
       }
       const t = targetSize(opts);
-      const motifs = data.motifs.filter(m => m.pack === pack.slug);
       const jobs = motifs.flatMap(m => t ? [[m, bestVariant(m.variants, t)]] : m.variants.map(v => [m, v]));
       const entries = [];
       const used = new Set();

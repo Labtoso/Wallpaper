@@ -111,7 +111,7 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
-export async function build({ out = path.join(root, 'dist'), log = console.log } = {}) {
+export async function build({ out = path.join(root, 'dist'), log = console.log, packZips = true } = {}) {
   const started = Date.now();
   const scanned = await scan(assetsDir);
   const content = normalizeContent(await readFile(path.join(root, CONTENT_FILE), 'utf8').then(JSON.parse, () => null));
@@ -151,14 +151,20 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
     for (const kind of ['t', 'p']) await copyFile(path.join(cacheDir, `${meta.hash}-${kind}.webp`), path.join(staging, 'img', `${meta.hash}-${kind}.webp`));
   }
 
-  // Packs as ZIP with the originals
+  // On Pages, do not ship a second copy of the originals as prebuilt ZIPs.
   const tree = categoryTree(content.categories);
   const packOut = [];
   for (const pack of packs) {
     const own = motifs.filter(m => m.pack === pack.slug);
-    const entries = own.flatMap(m => m.files).map(f => ({ file: f.abs, name: pack.id ? f.rel.slice(pack.id.length + 1) : f.rel }));
-    const zip = `packs/${pack.slug}.zip`;
-    const zipBytes = await writeZip(path.join(staging, zip), entries);
+    const entries = own.flatMap(m => m.files).map(f => ({
+      file: f.abs, name: pack.id ? f.rel.slice(pack.id.length + 1) : f.rel, bytes: f.bytes,
+    }));
+    const zip = packZips ? `packs/${pack.slug}.zip` : null;
+    // Format is ZIP 'stored': 30-byte local header, 46-byte central header, and
+    // both copies of the UTF-8 name; the archive has a single 22-byte footer.
+    const zipBytes = zip
+      ? await writeZip(path.join(staging, zip), entries)
+      : entries.reduce((sum, entry) => sum + entry.bytes + 76 + 2 * Buffer.byteLength(entry.name), 22);
     const meta = content.packs[pack.id || ''] || {};
     const cover = (meta.cover && own.find(m => m.files.some(f => f.rel.endsWith('/' + meta.cover) || f.rel === meta.cover))) || own.find(m => m.files.some(f => { const d = metaOf.get(f); return d.width >= d.height; })) || own[0];
     packOut.push({
@@ -184,6 +190,7 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
 
   const manifest = {
     generated: new Date().toISOString(),
+    revision: /^[0-9a-f]{40}$/i.test(process.env.GITHUB_SHA || '') ? process.env.GITHUB_SHA : null,
     settings,
     categories,
     packs: packOut,
@@ -192,6 +199,7 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
         const meta = metaOf.get(f);
         return {
           src: `assets/${encodePath(f.rel)}`, name: path.posix.basename(f.rel), bytes: f.bytes,
+          packPath: f.pack ? f.rel.slice(f.pack.length + 1) : f.rel,
           width: meta.width, height: meta.height, format: meta.format,
           thumb: `img/${meta.hash}-t.webp`, preview: `img/${meta.hash}-p.webp`,
           color: meta.color, average: meta.average, family: meta.family, light: meta.light,
@@ -211,5 +219,5 @@ export async function build({ out = path.join(root, 'dist'), log = console.log }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  build().catch(error => { console.error(error.message || error); process.exit(1); });
+  build({ packZips: !process.argv.includes('--no-pack-zip') }).catch(error => { console.error(error.message || error); process.exit(1); });
 }
